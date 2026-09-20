@@ -1,38 +1,115 @@
-# JOCO Backend — Agent Rules
+# AGENTS.md — JOCO OS agent guide
 
-> **Session handoff:** Read `HANDOFF.md` at the repo root before starting work —
-> it captures the current architecture, known issues, and in-flight changes.
+> Canonical instructions for any coding agent working in this repo.
+> **Read this first, then `HANDOFF.md` for current session state.**
+> Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) ·
+> [`docs/CODEBASE.md`](docs/CODEBASE.md) · [`docs/API.md`](docs/API.md) ·
+> [`docs/OPERATIONS.md`](docs/OPERATIONS.md) · [`DECISIONS.md`](DECISIONS.md) ·
+> [`ROADMAP.md`](ROADMAP.md) · [`SECURITY.md`](SECURITY.md)
 
-## NON-NEGOTIABLE: The Legacy DB is READ-ONLY
+## 0. What this project is
 
-The legacy Jocofleet cloud (`https://api.jocofleet.com`, referred to as the
-"legacy DB" / "legacy API") is a **read-only data source**. Treat it like a
-mounted read-only filesystem.
+JOCO OS is an operational control tower for a shared e-bike fleet. It **mirrors
+the legacy Jocofleet cloud (read-only)** into a local SQLite database, layers a
+hardened operational model on top, and serves a React + MapLibre cockpit.
 
-- **NEVER** send a mutating HTTP request to it. No `PUT`, `POST`, `PATCH`, or
-  `DELETE` for the purpose of changing remote state.
-- **NEVER** call or wire up `app/services/writeback_adapter.py`
-  (`ReverseWriteBackAdapter.push_status_update_to_legacy`). It must stay dead
-  code. Do not import it, call it, or expose it via a route.
-- **NEVER** add reverse-sync / write-back logic, retry queues, or "push status"
-  jobs targeting the legacy API.
-- Read operations only: `GET` endpoints such as `/stations`,
-  `/dashboard/vehicles`, `/vehicles/logs/paged`.
-- If a task appears to require writing back to legacy, **STOP and ask the
-  user** before doing anything.
+- Backend: FastAPI + async SQLAlchemy 2.x, Python 3.9 (`venv/`).
+- Store: local SQLite `joco_fleet.db` (WAL, incremental auto-vacuum).
+- Frontend: React 19 + Vite + MapLibre (`frontend/`).
 
-All state changes on our side go to the **local SQLite database**
-(`joco_fleet.db`) only. The legacy cloud never receives our writes.
+## 1. Non-negotiable rules
 
-### Why this matters
-Writing to the legacy cloud risks corrupting production fleet state. This is a
-hard invariant — violating it is worse than any bug.
+1. **The legacy cloud is READ-ONLY.** Only `GET`. Never `PUT`/`POST`/`PATCH`/
+   `DELETE` it. See [`SECURITY.md`](SECURITY.md) and the `legacy-db-readonly` skill.
+2. **`app/services/writeback_adapter.py` is permanently dead code.** Never import,
+   call, or expose it.
+3. **Do not add reverse-sync / write-back / retry-to-legacy logic.**
+4. **Local state is supreme.** Mechanic pins, admin locks, and supervisor
+   overrides are authoritative; legacy sync must never overwrite them.
+5. **No secrets in code.** Credentials come from `.env` (gitignored). Never commit
+   `.env`, the database, or logs.
+6. **Async SQLAlchemy only.** Do not introduce a sync DB session.
+7. **No code comments** unless the user explicitly asks.
 
-## Other project conventions
+## 2. Run & verify
 
-- Backend: FastAPI + async SQLAlchemy. Do not introduce a sync DB session.
-- Data flow is one-way: legacy → local. Local overrides (mechanic pins,
-  admin locks, supervisor overrides) must never be overwritten by legacy sync.
-- `DATABASE_URL` points at local SQLite (`sqlite+aiosqlite:///./joco_fleet.db`).
-  The PostGIS `docker-compose.yml` is unused.
-- No comments in code unless explicitly requested.
+```bash
+# backend
+venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
+# health
+curl -s localhost:8000/healthz
+
+# frontend
+cd frontend && npm run dev
+cd frontend && npm run lint      # oxlint, must be 0 errors
+cd frontend && npm run build     # must succeed
+```
+
+Backend sanity before claiming done:
+
+```bash
+venv/bin/python -m py_compile app/main.py app/services/*.py
+venv/bin/python -c "from app.main import app; print('IMPORT_OK')"
+```
+
+There are no unit tests. `tests/` holds destructive black-box harnesses — read
+`docs/OPERATIONS.md` before running them.
+
+## 3. Where things live
+
+See [`docs/CODEBASE.md`](docs/CODEBASE.md) for a full map. Quick orientation:
+
+| Area | File |
+|------|------|
+| App + all BFF endpoints | `app/main.py` |
+| Settings / env | `app/config.py` |
+| Models | `app/models.py` |
+| Legacy → local sync | `app/services/legacy_syncer.py` |
+| Rentability + station BFF | `app/services/reconciler.py` |
+| Drift audit | `app/services/audit.py` |
+| Dispatch optimizer | `app/services/optimizer.py` |
+| Cockpit shell / KPI / drawers | `frontend/src/App.jsx` |
+| Drawers | `frontend/src/components/*Drawer.jsx` |
+| Shared map/geo helpers | `frontend/src/utils/geo.js` |
+
+## 4. Data-flow rules you must respect
+
+- One-way: `legacy → local → API → UI`.
+- **Location source of truth:** `docked → dock coordinates; undocked → bike GPS`
+  (implemented in `get_vehicles`). Undocked GPS is event-derived and trails live;
+  the audit calls that **STALE**, not drift.
+- **Rentability** is defined only in `reconciler.compute_is_available`.
+- **Station attribution** is by `bikes.port_id → station_ports.id`, never the
+  legacy `stationId` guess.
+- **Branch scoping:** vehicles are NYC (branch 1); stations span cities and are
+  filtered by `branch_id` (default 1).
+
+## 5. Recipes
+
+**Add a BFF endpoint** — add to `app/main.py` near related routes; return plain
+dicts; use `Depends(get_db)`; keep it read-only relative to legacy.
+
+**Add a sync job** — implement a `classmethod` on `LegacyFleetSyncer` using
+`request_with_auth_retry` (GET only); wire it into `incremental_sync` or
+`full_sync`; respect `LEGACY_SYNC_ENABLED`.
+
+**Change a KPI** — compute from data already fetched where possible; avoid
+duplicating the collect/low-battery/rentable definitions. If you need event
+attribution, use `fleet_events`, not the vehicle payload.
+
+**Add a drawer** — new `frontend/src/components/XDrawer.jsx` modelled on
+`CollectsDrawer.jsx`; reuse `frontend/src/utils/geo.js`; render it in `App.jsx`
+behind a boolean state.
+
+**Change what a field means** — update `DECISIONS.md` (record the choice) and the
+drift audit's field spec in `app/services/audit.py`.
+
+## 6. Gotchas
+
+- The legacy **bulk** endpoint (`/dashboard/vehicles`) lacks `position` and
+  `iotBatteryPct`; only `/vehicles/{id}` and the event stream carry position.
+- SQLite is **single-writer**; avoid running multiple syncers. Kill orphans:
+  `lsof -t -iTCP:8000 | xargs -r kill -9`.
+- `uvicorn --reload` sometimes misses changes — restart manually.
+- The DB is gitignored and large; never commit it.
+- `LEGACY_SYNC_ENABLED=false` disables the syncer entirely (useful for UI work).

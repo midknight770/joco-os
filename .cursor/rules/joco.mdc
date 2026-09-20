@@ -1,0 +1,37 @@
+---
+description: JOCO OS core rules for any Cursor session
+alwaysApply: true
+---
+# JOCO OS — agent rules
+
+Canonical guide: `AGENTS.md`. Current state: `HANDOFF.md`.
+
+## Non-negotiables
+1. The legacy Jocofleet cloud (`api.jocofleet.com`) is **READ-ONLY**. Only `GET`.
+   Never `PUT`/`POST`/`PATCH`/`DELETE` it. `app/services/writeback_adapter.py` is
+   permanently dead code — never import or call it.
+2. Local state is supreme: syncs must not overwrite mechanic pins, admin locks,
+   or supervisor overrides.
+3. Async SQLAlchemy only — no sync sessions.
+4. No secrets in code; use `.env` (gitignored). No code comments unless asked.
+
+## Where things are
+- BFF endpoints: `app/main.py`
+- Sync: `app/services/legacy_syncer.py`
+- Rentability: `app/services/reconciler.py::compute_is_available`
+- Audit: `app/services/audit.py`
+- UI shell/drawers: `frontend/src/App.jsx`, `frontend/src/components/*Drawer.jsx`
+- Map helpers: `frontend/src/utils/geo.js`
+
+## Data rules
+- One-way flow: legacy → local → API → UI.
+- Location: docked → dock coordinates; undocked → bike GPS.
+- Bike→station attribution via `bikes.port_id → station_ports.id`.
+- Branch default is NYC (`branch_id=1`).
+
+## Verify
+```
+venv/bin/python -m py_compile app/main.py app/services/*.py
+venv/bin/python -c "from app.main import app; print('IMPORT_OK')"
+cd frontend && npm run lint && npm run build
+```

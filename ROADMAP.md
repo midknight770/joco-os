@@ -1,0 +1,51 @@
+# Roadmap & Known Gaps
+
+Prioritized so an agent can pick up work. Update as items land.
+
+## P1 — Correctness & safety
+
+- [ ] **Enforce auth on every route.** Today `REQUIRE_AUTH_IN_DEV=false` gives a
+  dev bypass. Add real RBAC (admin / supervisor / associate) via `require_role`.
+- [ ] **Postgres + Alembic.** Replace SQLite with Postgres (asyncpg) and manage
+  schema with migrations. Partition `fleet_events` by time. See `DECISIONS.md` D2/D13.
+- [ ] **Tests.** There are none. Add pytest: unit tests for `compute_is_available`,
+  the parser, optimizer, and audit classification; async fixtures for DB.
+- [ ] **Capture `iotBatteryPct` and live position.** The bulk feed omits them;
+  either refresh via `/vehicles/{id}` for a bounded set, or accept them as
+  detail-only and document it.
+
+## P2 — Accuracy & performance
+
+- [ ] **Drift-audit coverage + SLO.** Make a full-fleet pass bounded and expose a
+  staleness SLO ("≤N s behind legacy"). Today coverage is rolling (~1 day).
+- [ ] **Live undocked position.** Reduce the STALE gap by refreshing positions
+  for active/undocked bikes on a short cadence.
+- [ ] **Break up `app/main.py`** (875+ lines) into routers by domain.
+- [ ] **Frontend componentization.** `App.jsx` is large; extract KPI strip, tabs,
+  and move inline styles to a system (Tailwind is installed but unused).
+
+## P3 — Operations & quality
+
+- [ ] **Structured logging + metrics** (sync lag, call counts, drift rate).
+- [ ] **CI/CD:** ruff + black + mypy + frontend lint/build on PR.
+- [ ] **Centralize enums/config** for service states, dock statuses, thresholds,
+  vehicle capacities (currently magic strings/numbers).
+- [ ] **Backup/DR** for the database.
+
+## Housekeeping
+
+- [ ] Reconcile or remove the loose root scripts (`sync_now.py`,
+  `refresh_and_sync.py`, `migrate_and_sync.py`, `fix_and_sync.py`,
+  `diagnostic.py`, `audit_db.py`) — they duplicate `LegacyFleetSyncer`.
+- [ ] Remove unused `LLM_*` config and any other dead settings.
+- [ ] `docker-compose.yml` (PostGIS) is unused — wire it or delete it.
+- [ ] One-time `VACUUM` already done; ensure `auto_vacuum=INCREMENTAL` persists.
+
+## Done (recent)
+
+- [x] Location source-of-truth rule (docked → dock, undocked → GPS).
+- [x] Global event stream replacing per-bike sweeps.
+- [x] Curated event payloads (dropped `raw`).
+- [x] Retention for `fleet_events` + rentals; incremental auto-vacuum.
+- [x] Measured drift audit with KPI + drawer + on-demand Verify.
+- [x] Branch/city scoping; collects & low-battery triage drawers.
