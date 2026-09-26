@@ -8,15 +8,32 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, text, desc, func
 from sqlalchemy.orm import selectinload
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 from pydantic import BaseModel
 import asyncio
 import json
 import logging
 import re
+import time
 
 logging.basicConfig(level=logging.INFO)
+
+_RESPONSE_CACHE = {}
+_CACHE_TTL_SECONDS = 15.0
+
+
+def _cache_get(key):
+    hit = _RESPONSE_CACHE.get(key)
+    if hit is not None and (time.time() - hit[0]) < _CACHE_TTL_SECONDS:
+        return hit[1]
+    return None
+
+
+def _cache_set(key, value):
+    _RESPONSE_CACHE[key] = (time.time(), value)
+    return value
+
 
 app = FastAPI(
     title="JOCO OS Enterprise Fleet Core",
@@ -33,10 +50,11 @@ app.add_middleware(
     expose_headers=["*"],
 )
 
-from app.database import get_db, engine, init_db
+from app.database import get_db, engine, init_db, AsyncSessionLocal
 from app.models import (
     Station, RawFieldLog, Bike, StationPort, MaintenanceTicket, FleetEvent,
-    Customer, Rental, RentalTrack, VehicleDamage, AuditRun, AuditFinding
+    Customer, Rental, RentalTrack, VehicleDamage, AuditRun, AuditFinding,
+    TripReport, TripReportRow
 )
 from app.services.audit import AuditEngine
 from app.schemas import (
@@ -58,8 +76,15 @@ from app.services.legacy_syncer import (
 from app.services.optimizer import ShiftDispatchOptimizer
 from app.services.spatial_engine import SpatialIntelligenceEngine, StationGeofence, SpatialClassification
 from app.services.crdt_sync import OfflineCRDTReconciler, BatchOfflineSyncRequest
+from app.services.trip_watch import (
+    CALL_OUTCOMES,
+    generate_trip_report,
+    get_latest_trip_report,
+    get_trip_report_history,
+    prune_trip_reports,
+)
 from app.security import get_current_user, create_access_token, SecurityUser
-from app.routers.parity import router as parity_router
+from app.routers.parity import router as parity_router, get_fleet_parity_audit
 from app.routers.station_logs import router as station_logs_router
 
 app.include_router(parity_router)
@@ -78,30 +103,49 @@ async def broadcast_event(event_type: str, data: dict):
 
 
 def _build_bike_index(stations, all_bikes):
-    """Resolve each bike to the station that owns its dock port
-    (bikes.port_id -> station_ports.id). A bike is only attributed to a station
-    when it is physically linked to one of that station's ports, which keeps
+    """Resolve bikes to stations using TWO sources, in priority order:
+    1. Dock-side telemetry — `station_ports.vehicle_id` from /stations/{id}
+       (authoritative: the dock itself reports which bike is in it).
+    2. The bike's own claim — `bikes.port_id` (stale when the bulk feed lags).
+    A bike is attributed to a station only via an OCCUPIED port, which keeps
     per-station rentable counts from exceeding physical dock occupancy."""
+    port_by_id = {}
     port_to_station = {}
     port_is_occupied = {}
     for station in stations:
         for port in station.ports:
+            port_by_id[port.id] = port
             port_to_station[port.id] = station.id
             port_is_occupied[port.id] = (port.state == "OCCUPIED")
 
+    bike_by_id = {b.id: b for b in all_bikes}
+
     bikes_by_port = {}
-    bikes_by_station: dict = {}
+    bikes_by_station = {}
     seen_ports = set()
+
+    def _attribute(port, bike):
+        if port.id in bikes_by_port:
+            return
+        bikes_by_port[port.id] = bike
+        if port_is_occupied.get(port.id) and port.id not in seen_ports:
+            seen_ports.add(port.id)
+            station_id = port_to_station.get(port.id)
+            if station_id is not None:
+                bikes_by_station.setdefault(station_id, []).append(bike)
+
+    for station in stations:
+        for port in station.ports:
+            if port.vehicle_id and port.vehicle_id in bike_by_id:
+                _attribute(port, bike_by_id[port.vehicle_id])
+
     for bike in all_bikes:
         if not bike.port_id:
             continue
-        station_id = port_to_station.get(bike.port_id)
-        if station_id is None:
-            continue
-        bikes_by_port[bike.port_id] = bike
-        if port_is_occupied.get(bike.port_id) and bike.port_id not in seen_ports:
-            seen_ports.add(bike.port_id)
-            bikes_by_station.setdefault(station_id, []).append(bike)
+        port = port_by_id.get(bike.port_id)
+        if port is not None:
+            _attribute(port, bike)
+
     return bikes_by_port, bikes_by_station
 
 
@@ -118,7 +162,16 @@ def _build_station_payload(station: Station, bikes: List[Bike], bikes_by_port: d
             "bike_name": None,
             "bike_battery": None,
             "bike_state": None,
-            "is_rentable": False
+            "is_rentable": False,
+            # Dock-side telemetry (from /stations/{id} vehicleLatestState)
+            "vehicle_id": port.vehicle_id,
+            "vehicle_name": port.vehicle_name,
+            "port_battery_pct": port.battery_pct,
+            "iot_battery_pct": port.iot_battery_pct,
+            "is_charging": port.is_charging,
+            "is_docked": port.is_docked,
+            "last_docked_at": port.last_docked_at.isoformat() if port.last_docked_at else None,
+            "telemetry_updated_at": port.telemetry_updated_at.isoformat() if port.telemetry_updated_at else None,
         }
         bike = bikes_by_port.get(port.id)
         if port.state == "OCCUPIED" and bike is not None:
@@ -127,6 +180,11 @@ def _build_station_payload(station: Station, bikes: List[Bike], bikes_by_port: d
             p_data["bike_battery"] = bike.battery_pct
             p_data["bike_state"] = bike.service_state_code
             p_data["is_rentable"] = bike.is_available
+        elif bike is None and port.vehicle_name:
+            # Telemetry knows the bike even when the bike row's own port claim
+            # is stale — surface it so the drawer matches legacy.
+            p_data["bike_name"] = port.vehicle_name
+            p_data["bike_battery"] = port.battery_pct
         reconciled_ports.append(p_data)
 
     bff["ports"] = reconciled_ports
@@ -191,12 +249,88 @@ async def on_startup():
         except Exception:
             pass
     asyncio.create_task(LegacyFleetSyncer.run_autonomous_loop(broadcast_callback=broadcast_event))
+    asyncio.create_task(_warm_heavy_caches())
+    asyncio.create_task(_trip_watch_loop())
     logging.info("✅ Background sync task created.")
+
+
+async def _trip_watch_loop():
+    """Snapshot the 6-hour recovery report at fixed 6h boundaries (local clock):
+    06:00 / 12:00 / 18:00 / 00:00 — same cadence as the WhatsApp report."""
+    from datetime import timedelta as _td
+
+    try:
+        async with AsyncSessionLocal() as db:
+            latest = await get_latest_trip_report(db)
+            stale = (
+                latest is None
+                or latest["report"]["generated_at"] is None
+                or (datetime.utcnow() - datetime.fromisoformat(latest["report"]["generated_at"]))
+                > timedelta(hours=6)
+            )
+            if stale:
+                # Catch-up after downtime: never let the 6h report go stale just
+                # because the app was off when a boundary passed.
+                await generate_trip_report(db, trigger="catchup")
+            await prune_trip_reports(db, keep=40)
+    except Exception:
+        logging.exception("Trip Watch bootstrap snapshot failed")
+
+    while True:
+        now = datetime.now()
+        next_hour = (now.hour // 6 + 1) * 6
+        if next_hour >= 24:
+            nxt = (now + _td(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        else:
+            nxt = now.replace(hour=next_hour, minute=0, second=0, microsecond=0)
+        await asyncio.sleep(max(1.0, (nxt - now).total_seconds()))
+        try:
+            async with AsyncSessionLocal() as db:
+                await generate_trip_report(db, trigger="scheduled")
+                await prune_trip_reports(db, keep=40)
+        except Exception:
+            logging.exception("Trip Watch snapshot failed")
+
+
+async def _warm_heavy_caches():
+    while True:
+        try:
+            async with AsyncSessionLocal() as db:
+                await get_vehicles(db)
+                await get_all_stations_bff(1, False, db)
+                await get_misplaced_bikes(db)
+                await get_recent_maintenance_tickets(db)
+                await get_fleet_parity_audit(db)
+                await get_rentable_summary(db)
+                await get_collect_events(db)
+                await get_low_battery_events(db)
+                await get_flag_queue(db)
+                await get_audit_summary(db)
+                await get_branches(db)
+        except Exception:
+            pass
+        await asyncio.sleep(6)
 
 
 @app.get("/healthz", status_code=status.HTTP_200_OK, tags=["Probes"])
 async def health_check():
     return {"status": "HEALTHY", "service": "joco-os-core", "timestamp": datetime.utcnow().isoformat()}
+
+
+@app.get("/readyz", status_code=status.HTTP_200_OK, tags=["Probes"])
+async def readiness_check(db: AsyncSession = Depends(get_db)):
+    try:
+        await asyncio.wait_for(db.execute(text("SELECT 1")), timeout=2.0)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"DB not ready: {e}",
+        )
+    return {
+        "status": "READY",
+        "service": "joco-os-core",
+        "timestamp": datetime.utcnow().isoformat(),
+    }
 
 
 class LoginRequest(BaseModel):
@@ -262,8 +396,11 @@ async def generate_optimized_dispatch_route(req: OptimizeRouteRequest, db: Async
     )
 
 
-@app.get("/api/v1/fleet/misplaced", response_model=List[SpatialClassification], status_code=status.HTTP_200_OK, tags=["Spatial"])
+@app.get("/api/v1/fleet/misplaced", status_code=status.HTTP_200_OK, tags=["Spatial"])
 async def get_misplaced_bikes(db: AsyncSession = Depends(get_db)):
+    cached = _cache_get("misplaced")
+    if cached is not None:
+        return cached
     st_res = await db.execute(select(Station))
     stations = st_res.scalars().all()
     geofences = [
@@ -281,17 +418,36 @@ async def get_misplaced_bikes(db: AsyncSession = Depends(get_db)):
 
     misplaced_list = []
     for b in bikes:
-        if b.dock_status != "DOCKED" and not b.is_in_rental and not b.in_custody_of:
-            classification = SpatialIntelligenceEngine.classify_bike_position(
-                bike_name=b.name,
-                dock_status=b.dock_status,
-                lat=float(b.last_lat) if b.last_lat else None,
-                lng=float(b.last_lng) if b.last_lng else None,
-                stations=geofences
-            )
-            if classification.classification in ["MISPLACED", "PROXIMITY_DUMPED"]:
-                misplaced_list.append(classification)
-    return misplaced_list
+        if (b.legacy_dock_status or "").upper() != "ADMIN_DOCKED":
+            continue
+        if b.station_id is not None:
+            continue
+        classification = SpatialIntelligenceEngine.classify_bike_position(
+            bike_name=b.name,
+            dock_status=b.dock_status,
+            lat=float(b.last_lat) if b.last_lat else None,
+            lng=float(b.last_lng) if b.last_lng else None,
+            stations=geofences
+        )
+        misplaced_list.append({
+            "bike_id": b.id,
+            "bike_name": b.name,
+            "classification": "MISPLACED",
+            "dock_status": b.dock_status,
+            "legacy_dock_status": b.legacy_dock_status,
+            "address": b.address,
+            "battery_pct": b.battery_pct if b.battery_pct is not None else 0,
+            "is_online": b.is_online,
+            "last_online": b.last_online.isoformat() if b.last_online else None,
+            "service_state_code": b.service_state_code,
+            "coordinates": classification.coordinates,
+            "nearest_station_id": classification.nearest_station_id,
+            "nearest_station_name": classification.nearest_station_name,
+            "distance_to_station_meters": classification.distance_to_station_meters
+        })
+
+    misplaced_list.sort(key=lambda m: m["bike_name"] or "")
+    return _cache_set("misplaced", misplaced_list)
 
 
 @app.post("/api/v1/ingress/slack", status_code=status.HTTP_200_OK, tags=["Ingress"])
@@ -471,6 +627,9 @@ async def update_bike_status(bike_name: str, update: BikeStatusUpdateRequest, db
 
 @app.get("/api/v1/vehicles", status_code=status.HTTP_200_OK, tags=["BFF"])
 async def get_vehicles(db: AsyncSession = Depends(get_db)):
+    cached = _cache_get("vehicles")
+    if cached is not None:
+        return cached
     res = await db.execute(select(Bike).order_by(Bike.updated_at.desc()))
     bikes = res.scalars().all()
 
@@ -525,6 +684,7 @@ async def get_vehicles(db: AsyncSession = Depends(get_db)):
             "is_admin_locked": bool(b.is_admin_locked),
             "admin_lock_reason": b.admin_lock_reason,
             "dock_status": b.dock_status,
+            "legacy_dock_status": b.legacy_dock_status,
             "in_custody_of": getattr(b, 'in_custody_of', None),
             "station_id": b.station_id,
             "port_id": b.port_id,
@@ -551,7 +711,7 @@ async def get_vehicles(db: AsyncSession = Depends(get_db)):
             "last_online": b.last_online.isoformat() if b.last_online else None,
             "updated_at": b.updated_at.isoformat() if b.updated_at else None,
         })
-    return vehicles_output
+    return _cache_set("vehicles", vehicles_output)
 
 
 @app.get("/api/v1/stations", status_code=status.HTTP_200_OK, tags=["BFF"])
@@ -560,6 +720,10 @@ async def get_all_stations_bff(
     all_branches: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
+    cache_key = f"stations:{branch_id}:{all_branches}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
     stmt = select(Station).options(selectinload(Station.ports))
     if not all_branches and branch_id is not None:
         stmt = stmt.where(Station.branch_id == branch_id)
@@ -569,10 +733,10 @@ async def get_all_stations_bff(
     all_bikes = (await db.execute(select(Bike))).scalars().all()
     bikes_by_port, bikes_by_station = _build_bike_index(stations, all_bikes)
 
-    return [
+    return _cache_set(cache_key, [
         _build_station_payload(s, bikes_by_station.get(s.id, []), bikes_by_port)
         for s in stations
-    ]
+    ])
 
 
 @app.get("/api/v1/branches", status_code=status.HTTP_200_OK, tags=["BFF"])
@@ -605,7 +769,19 @@ async def get_branches(db: AsyncSession = Depends(get_db)):
 
 
 @app.get("/api/v1/stations/{station_id}", status_code=status.HTTP_200_OK, tags=["BFF"])
-async def get_station_bff(station_id: int, db: AsyncSession = Depends(get_db)):
+async def get_station_bff(
+    station_id: int,
+    refresh: bool = False,
+    db: AsyncSession = Depends(get_db),
+):
+    """Station detail. `refresh=true` pulls live /stations/{id} from legacy
+    (read-only) first, so per-dock telemetry (charging, batteries, bike
+    identity) is current — the same call the legacy Ports tab makes."""
+    if refresh:
+        try:
+            await LegacyFleetSyncer.sync_station_detail(db, station_id)
+        except Exception:
+            pass
     result = await db.execute(select(Station).options(selectinload(Station.ports)))
     stations = result.scalars().all()
     station = next((s for s in stations if s.id == station_id), None)
@@ -628,6 +804,9 @@ async def get_rentable_summary(db: AsyncSession = Depends(get_db)):
     whose state is OCCUPIED. Rentable bikes that fail that test are reported
     with a reason rather than silently dropped.
     """
+    cached = _cache_get("rentable-summary")
+    if cached is not None:
+        return cached
     rentable_bikes = (
         await db.execute(select(Bike).where(Bike.is_available.is_(True)))
     ).scalars().all()
@@ -681,7 +860,7 @@ async def get_rentable_summary(db: AsyncSession = Depends(get_db)):
     unconfirmed.sort(key=lambda b: (b["reason"], b["name"] or ""))
 
     rentable = len(rentable_bikes)
-    return {
+    return _cache_set("rentable-summary", {
         "rentable": rentable,
         "confirmed_at_occupied_dock": confirmed,
         "not_confirmed": rentable - confirmed,
@@ -691,11 +870,31 @@ async def get_rentable_summary(db: AsyncSession = Depends(get_db)):
             "port_not_in_inventory": dangling_port,
         },
         "bikes": unconfirmed,
-    }
+    })
 
 
 _COLLECT_TO_RE = re.compile(r"\bto\s+collect\b", re.IGNORECASE)
 _COLLECT_ACTOR_RE = re.compile(r"##([^#]+)##\(user:(\d+)\)")
+_STATE_CHANGE_RE = re.compile(
+    r"updated service state of .*?\sfrom\s(.+?)\sto\s(.+?)\s*$", re.IGNORECASE
+)
+
+# Support-set service states that constitute an open retrieval flag.
+# Collect / Service On Site / Inspect are three distinct support workflows.
+FLAG_TARGET_STATES = {
+    "COLLECT": "Collect",
+    "SERVICE_ON_SITE": "Service On Site",
+    "INSPECT": "Inspect",
+}
+FLAG_LABELS = {
+    "COLLECT": "Collect",
+    "SERVICE_ON_SITE": "Service On Site",
+    "INSPECT": "Inspect",
+    "ADMIN_DOCK": "Admin Dock",
+}
+FLAG_FRESH_HOURS = 1
+FLAG_URGENCY_AGE_WEIGHT = 0.6
+FLAG_URGENCY_BATTERY_WEIGHT = 0.4
 
 
 @app.get("/api/v1/fleet/collect-events", status_code=status.HTTP_200_OK, tags=["Fleet Audit"])
@@ -703,6 +902,9 @@ async def get_collect_events(db: AsyncSession = Depends(get_db)):
     """For each COLLECT bike, the latest SERVICE_STATE_UPDATED event that moved
     it *to* Collect — i.e. when support flagged it and who did it. The event
     stream is the only source for this; it is not on the vehicle payload."""
+    cached = _cache_get("collect-events")
+    if cached is not None:
+        return cached
     bikes = (await db.execute(select(Bike))).scalars().all()
     collect_ids = [
         b.id for b in bikes
@@ -753,7 +955,340 @@ async def get_collect_events(db: AsyncSession = Depends(get_db)):
             keyed[str(int(eid))] = value
         except ValueError:
             continue
-    return {"events": keyed}
+    return _cache_set("collect-events", {"events": keyed})
+
+
+@app.get("/api/v1/fleet/flag-queue", status_code=status.HTTP_200_OK, tags=["Fleet Audit"])
+async def get_flag_queue(
+    refresh_events: bool = False,
+    db: AsyncSession = Depends(get_db),
+):
+    """Open support flags, all mirrored read-only from legacy.
+
+    - Attributed flags: bikes currently in ``Collect``, ``Service On Site`` or
+      ``Inspect``, with the latest service-state event that set them (who + when).
+      Ranked by a blended age+battery urgency (oldest-dominant).
+    - Admin Docks: bikes with legacy ``ADMIN_DOCKED``. Legacy gives no reliable
+      flagger or flag time for these, so they are returned separately, ranked by
+      battery ascending, and flagged as unattributed.
+    ``refresh_events=true`` first backfills per-bike event history for a bounded
+    stalest-first slice of flagged bikes (repairs events dropped when the app was
+    offline longer than the 6h stream lookback)."""
+    cached = _cache_get("flag-queue")
+    if cached is not None and not refresh_events:
+        return cached
+
+    if refresh_events:
+        try:
+            await LegacyFleetSyncer.sync_flag_events_sweep(db, per_run=15)
+        except Exception:
+            pass
+
+    now = datetime.utcnow()
+    bikes = (await db.execute(select(Bike))).scalars().all()
+
+    stations_res = await db.execute(select(Station))
+    station_coords = {
+        s.id: (float(s.lat), float(s.lng))
+        for s in stations_res.scalars().all()
+        if s.lat is not None and s.lng is not None
+    }
+
+    def coords_for(b):
+        if b.dock_status in ("DOCKED", "DOCKED_UNASSIGNED") and b.station_id in station_coords:
+            return station_coords[b.station_id]
+        if b.last_lat is not None and b.last_lng is not None:
+            return (float(b.last_lat), float(b.last_lng))
+        return (None, None)
+
+    def location_for(b):
+        if b.dock_status == "DOCKED" and b.station_id:
+            return f"Station #{b.station_id}"
+        if (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED":
+            return f"Admin docked · Station #{b.station_id}" if b.station_id else "Admin docked (no station)"
+        if b.address:
+            return b.address
+        return "Free-floating (street)"
+
+    service_flags = {}
+    admin_docks = []
+    for b in bikes:
+        local = (b.service_state_code or "").upper()
+        legacy = (b.legacy_service_state_code or "").upper()
+        states = []
+        if local == "COLLECT" or legacy == "COLLECT":
+            states.append("COLLECT")
+        if local == "SERVICE_ON_SITE" or legacy == "SERVICE_ON_SITE":
+            states.append("SERVICE_ON_SITE")
+        if local == "INSPECT" or legacy == "INSPECT":
+            states.append("INSPECT")
+        if states:
+            service_flags[b.id] = states
+        if (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED":
+            admin_docks.append(b)
+
+    event_meta = {}
+    if service_flags:
+        rows = (await db.execute(
+            select(FleetEvent)
+            .where(
+                FleetEvent.entity_id.in_([str(i) for i in service_flags.keys()]),
+                FleetEvent.event_type == "SERVICE_STATE_UPDATED",
+            )
+            .order_by(FleetEvent.source_timestamp.desc())
+        )).scalars().all()
+        for ev in rows:
+            try:
+                payload = json.loads(ev.payload) if ev.payload else {}
+            except Exception:
+                payload = {}
+            message = payload.get("message") or ""
+            m = _STATE_CHANGE_RE.search(message)
+            if not m:
+                continue
+            target = m.group(2).strip().upper().replace(" ", "_")
+            if target not in FLAG_TARGET_STATES:
+                continue
+            try:
+                bid = int(ev.entity_id)
+            except (TypeError, ValueError):
+                continue
+            key = (bid, target)
+            if key in event_meta:
+                continue
+            actor = _COLLECT_ACTOR_RE.search(message)
+            event_meta[key] = {
+                "flagged_at": ev.source_timestamp,
+                "flagged_by": actor.group(1).strip() if actor else None,
+                "flagged_by_id": int(actor.group(2)) if actor and actor.group(2).isdigit() else None,
+            }
+
+    fresh_window = timedelta(hours=FLAG_FRESH_HOURS)
+
+    attributed = []
+    for b in bikes:
+        states = service_flags.get(b.id)
+        if not states:
+            continue
+        flags = []
+        for st in states:
+            meta = event_meta.get((b.id, st), {})
+            flagged_at = meta.get("flagged_at")
+            flags.append({
+                "flag_type": st,
+                "label": FLAG_LABELS[st],
+                "flagged_by": meta.get("flagged_by"),
+                "flagged_by_id": meta.get("flagged_by_id"),
+                "flagged_at": flagged_at.isoformat() if flagged_at else None,
+                "is_fresh": bool(flagged_at and (now - flagged_at) <= fresh_window),
+            })
+        primary = (
+            "COLLECT" if "COLLECT" in states
+            else "SERVICE_ON_SITE" if "SERVICE_ON_SITE" in states
+            else "INSPECT"
+        )
+        primary_meta = event_meta.get((b.id, primary), {})
+        flagged_at = primary_meta.get("flagged_at")
+        batt = b.battery_pct if b.battery_pct is not None else None
+        lat, lng = coords_for(b)
+        low_batt = batt is not None and batt < 20
+        offline = b.is_online is False
+        attributed.append({
+            "bike_id": b.id,
+            "name": b.name,
+            "flags": flags,
+            "primary_flag": primary,
+            "flagged_at": flagged_at.isoformat() if flagged_at else None,
+            "flagged_by": primary_meta.get("flagged_by"),
+            "flagged_by_id": primary_meta.get("flagged_by_id"),
+            "is_fresh": bool(flagged_at and (now - flagged_at) <= fresh_window),
+            "battery_pct": batt,
+            "is_online": bool(b.is_online),
+            "last_online": b.last_online.isoformat() if b.last_online else None,
+            "service_state_code": b.service_state_code,
+            "legacy_service_state_code": b.legacy_service_state_code,
+            "address": b.address,
+            "location_label": location_for(b),
+            "station_id": b.station_id,
+            "port_id": b.port_id,
+            "coordinates": {"lat": lat, "lng": lng} if lat is not None else None,
+            "corroborated": bool(low_batt or offline),
+            "_age_seconds": (now - flagged_at).total_seconds() if flagged_at else None,
+        })
+
+    max_age = max((e["_age_seconds"] or 0) for e in attributed) if attributed else 0
+    for e in attributed:
+        age = e.pop("_age_seconds") or 0
+        norm_age = (age / max_age) if max_age > 0 else 0.0
+        batt = e["battery_pct"] if e["battery_pct"] is not None else 100
+        batt_risk = (100 - min(max(batt, 0), 100)) / 100.0
+        e["urgency"] = round(
+            FLAG_URGENCY_AGE_WEIGHT * norm_age
+            + FLAG_URGENCY_BATTERY_WEIGHT * batt_risk,
+            4,
+        )
+
+    attributed.sort(key=lambda x: x["urgency"], reverse=True)
+
+    admin_out = []
+    for b in admin_docks:
+        lat, lng = coords_for(b)
+        batt = b.battery_pct if b.battery_pct is not None else None
+        admin_out.append({
+            "bike_id": b.id,
+            "name": b.name,
+            "flag_type": "ADMIN_DOCK",
+            "service_state_code": b.service_state_code,
+            "battery_pct": batt,
+            "is_online": bool(b.is_online),
+            "last_online": b.last_online.isoformat() if b.last_online else None,
+            "address": b.address,
+            "location_label": location_for(b),
+            "station_id": b.station_id,
+            "port_id": b.port_id,
+            "coordinates": {"lat": lat, "lng": lng} if lat is not None else None,
+            "flagged_by": None,
+            "flagged_at": None,
+            "corroborated": bool((batt is not None and batt < 20) or b.is_online is False),
+        })
+    admin_out.sort(key=lambda x: (x["battery_pct"] if x["battery_pct"] is not None else 100))
+
+    flagged_ids = {e["bike_id"] for e in attributed} | {a["bike_id"] for a in admin_out}
+    result = {
+        "generated_at": now.isoformat(),
+        "fresh_window_hours": FLAG_FRESH_HOURS,
+        "summary": {
+            "total": len(flagged_ids),
+            "collect": sum(1 for e in attributed if e["primary_flag"] == "COLLECT"),
+            "service_on_site": sum(1 for e in attributed if e["primary_flag"] == "SERVICE_ON_SITE"),
+            "inspect": sum(1 for e in attributed if e["primary_flag"] == "INSPECT"),
+            "admin_dock": len(admin_out),
+            "fresh": sum(1 for e in attributed if e["is_fresh"]),
+        },
+        "attributed": attributed,
+        "admin_docks": admin_out,
+    }
+    return _cache_set("flag-queue", result)
+
+
+FLAG_POSITION_REFRESH_COOLDOWN_SECONDS = 60
+FLAG_POSITION_REFRESH_MAX_BIKES = 40
+_flag_position_refresh_state = {"last": None}
+
+
+@app.post("/api/v1/fleet/flag-queue/refresh-positions", status_code=status.HTTP_200_OK, tags=["Fleet Audit"])
+async def refresh_flag_positions(db: AsyncSession = Depends(get_db)):
+    """Refresh positions for flagged bikes the same way the legacy map module
+    does: bounded per-bike detail GETs (read-only), stalest undocked bike first.
+
+    Docked bikes are skipped — their dot is the dock's coordinates and cannot
+    drift. Bounded to FLAG_POSITION_REFRESH_MAX_BIKES per call with a cooldown so
+    this can never hammer legacy."""
+    now = datetime.utcnow()
+    last = _flag_position_refresh_state["last"]
+    if last is not None:
+        remaining = int(FLAG_POSITION_REFRESH_COOLDOWN_SECONDS - (now - last).total_seconds())
+        if remaining > 0:
+            return {
+                "refreshed": 0,
+                "failed": 0,
+                "skipped_cooldown_seconds": remaining,
+                "message": f"Cooldown active — try again in {remaining}s",
+            }
+
+    bikes = (await db.execute(select(Bike))).scalars().all()
+
+    def _flagged(b):
+        local = (b.service_state_code or "").upper()
+        legacy = (b.legacy_service_state_code or "").upper()
+        return (
+            local in FLAG_TARGET_STATES
+            or legacy in FLAG_TARGET_STATES
+            or (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED"
+        )
+
+    flagged = [b for b in bikes if _flagged(b)]
+    undocked = [b for b in flagged if b.dock_status not in ("DOCKED", "DOCKED_UNASSIGNED")]
+    undocked.sort(key=lambda b: b.updated_at or datetime.min)  # stalest first
+    targets = undocked[:FLAG_POSITION_REFRESH_MAX_BIKES]
+
+    refreshed = failed = 0
+    for b in targets:
+        try:
+            if await LegacyFleetSyncer.fetch_vehicle_detail_and_apply(db, b.id) is not None:
+                refreshed += 1
+            else:
+                failed += 1
+        except Exception:
+            failed += 1
+
+    _flag_position_refresh_state["last"] = datetime.utcnow()
+    _RESPONSE_CACHE.clear()
+    await broadcast_event("FLAG_POSITIONS_REFRESHED", {
+        "refreshed": refreshed,
+        "failed": failed,
+        "timestamp": datetime.utcnow().isoformat(),
+    })
+    return {
+        "refreshed": refreshed,
+        "failed": failed,
+        "requested": len(targets),
+        "total_flagged": len(flagged),
+        "undocked_flagged": len(undocked),
+        "skipped_docked": len(flagged) - len(undocked),
+        "cooldown_seconds": FLAG_POSITION_REFRESH_COOLDOWN_SECONDS,
+    }
+
+
+class TripRowAnnotation(BaseModel):
+    call_outcome: Optional[str] = None
+    outcome_notes: Optional[str] = None
+
+
+@app.get("/api/v1/fleet/trip-watch", status_code=status.HTTP_200_OK, tags=["Fleet Audit"])
+async def get_trip_watch(include_history: bool = True, db: AsyncSession = Depends(get_db)):
+    """Latest Trip Watch snapshot — the locally-generated 6-hour recovery
+    report. Read-only mirror of the WhatsApp report the support team maintains
+    by hand; legacy is never written."""
+    latest = await get_latest_trip_report(db)
+    if latest is None:
+        return {"report": None, "needs_recovery": [], "no_action": [], "history": []}
+    if include_history:
+        latest["history"] = await get_trip_report_history(db, limit=10)
+    return latest
+
+
+@app.post("/api/v1/fleet/trip-watch/generate", status_code=status.HTTP_200_OK, tags=["Fleet Audit"])
+async def regenerate_trip_watch(db: AsyncSession = Depends(get_db)):
+    """Generate a fresh Trip Watch snapshot on demand (local computation only)."""
+    result = await generate_trip_report(db, trigger="manual")
+    result["history"] = await get_trip_report_history(db, limit=10)
+    return result
+
+
+@app.patch("/api/v1/fleet/trip-watch/rows/{row_id}", status_code=status.HTTP_200_OK, tags=["Fleet Audit"])
+async def annotate_trip_row(row_id: int, annotation: TripRowAnnotation, db: AsyncSession = Depends(get_db)):
+    """Attach a call-outcome to a report row. Local-only annotation; the legacy
+    API is never written."""
+    outcome = (annotation.call_outcome or "").upper() or None
+    if outcome is not None and outcome != "OTHER" and outcome not in CALL_OUTCOMES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"call_outcome must be one of {sorted(list(CALL_OUTCOMES) + ['OTHER'])}",
+        )
+    row = await db.get(TripReportRow, row_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Trip report row not found")
+    row.call_outcome = outcome
+    row.outcome_notes = annotation.outcome_notes
+    await db.commit()
+    return {
+        "status": "annotated",
+        "row_id": row.id,
+        "call_outcome": row.call_outcome,
+        "outcome_notes": row.outcome_notes,
+    }
+
 
 
 _LOW_BATT_RE = re.compile(r"battery low \((\d+)%\)", re.IGNORECASE)
@@ -764,6 +1299,9 @@ async def get_low_battery_events(db: AsyncSession = Depends(get_db)):
     """For each currently low-battery bike, the latest VEHICLE_LOW_BATTERY event —
     i.e. when it last reported low and the % it reported then. System event, so
     there is no human actor."""
+    cached = _cache_get("low-battery-events")
+    if cached is not None:
+        return cached
     bikes = (await db.execute(select(Bike))).scalars().all()
     low_ids = [b.id for b in bikes if (b.battery_pct or 0) < 20]
     if not low_ids:
@@ -799,7 +1337,7 @@ async def get_low_battery_events(db: AsyncSession = Depends(get_db)):
             keyed[str(int(eid))] = value
         except ValueError:
             continue
-    return {"events": keyed}
+    return _cache_set("low-battery-events", {"events": keyed})
 
 
 @app.get("/api/v1/audit/summary", status_code=status.HTTP_200_OK, tags=["Audit"])
@@ -1052,87 +1590,9 @@ async def admin_sync_rentals_backfill(days: int = 30, db: AsyncSession = Depends
 # ============================================================
 @app.get("/api/v1/vehicles/{bike_id}/detail", status_code=status.HTTP_200_OK, tags=["Fleet"])
 async def get_vehicle_detail(bike_id: int, db: AsyncSession = Depends(get_db)):
-    url = f"{LegacyConfig.BASE}/vehicles/{bike_id}"
-    resp = await request_with_auth_retry("GET", url)
-    if resp.status_code != 200:
-        raise HTTPException(status_code=resp.status_code, detail="Legacy API error")
-
-    data = resp.json()
-    bike_data = data.get("data") if isinstance(data, dict) and "data" in data else data
-
-    stmt = select(Bike).where(Bike.id == bike_id)
-    existing = (await db.execute(stmt)).scalar_one_or_none()
-    if existing:
-        latest = bike_data.get("vehicleLatestState") or {}
-        iot_module = bike_data.get("iotModule") or {}
-
-        if iot_module.get("bleKey"):
-            existing.ble_key = iot_module.get("bleKey")
-        if iot_module.get("bleBroadcastName"):
-            existing.ble_broadcast_name = iot_module.get("bleBroadcastName")
-        if iot_module.get("firmwareId") is not None:
-            existing.firmware_id = iot_module.get("firmwareId")
-        iccid = iot_module.get("ICCID")
-        if iccid and str(iccid).upper() != "UNKNOWN":
-            existing.iccid = iccid
-        imei = iot_module.get("IMEI") or bike_data.get("iotIMEI")
-        if imei:
-            existing.iot_imei = imei
-
-        existing.customer_id = bike_data.get("customerId")
-        if bike_data.get("rentalState"):
-            existing.rental_state = bike_data.get("rentalState")
-        if bike_data.get("address"):
-            existing.address = bike_data.get("address")
-
-        if latest.get("portId"):
-            existing.port_id = normalize_port_id(latest.get("portId"))
-        if latest.get("iotBatteryPct") is not None:
-            existing.iot_battery_pct = latest.get("iotBatteryPct")
-        if latest.get("speed") is not None:
-            existing.speed_kmh = latest.get("speed")
-        if latest.get("isBatteryLocked") is not None:
-            existing.is_battery_locked = latest.get("isBatteryLocked")
-        if isinstance(latest.get("isLocked"), bool):
-            existing.lock_state = "LOCKED" if latest.get("isLocked") else "UNLOCKED"
-        if latest.get("batteryPct") is not None:
-            existing.battery_pct = latest.get("batteryPct")
-
-        raw_mileage = latest.get("totalMileage")
-        if raw_mileage is None:
-            raw_mileage = bike_data.get("odometer")
-        if raw_mileage is not None:
-            existing.odometer_km = round(float(raw_mileage) / 1000.0, 2)
-
-        latest_pos = latest.get("position") or {}
-        if latest_pos.get("lat") is not None and latest_pos.get("lon") is not None:
-            existing.last_lat = float(latest_pos["lat"])
-            existing.last_lng = float(latest_pos["lon"])
-        else:
-            pos = bike_data.get("position") or {}
-            coords = pos.get("coordinates") if isinstance(pos, dict) else None
-            if coords and len(coords) >= 2:
-                existing.last_lng = float(coords[0])
-                existing.last_lat = float(coords[1])
-
-        if bike_data.get("isOnline") is not None:
-            existing.is_online = bool(bike_data.get("isOnline"))
-
-        for attr, key in [
-            ("last_docked_at", "lastDocked"),
-            ("last_locked_at", "lastLockedAt"),
-            ("last_moved_at", "lastMovedAt"),
-        ]:
-            ts = latest.get(key)
-            if ts:
-                try:
-                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                    setattr(existing, attr, dt.replace(tzinfo=None))
-                except Exception:
-                    pass
-
-        await db.commit()
-
+    bike_data = await LegacyFleetSyncer.fetch_vehicle_detail_and_apply(db, bike_id)
+    if bike_data is None:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Legacy API error")
     return bike_data
 
 

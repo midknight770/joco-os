@@ -88,3 +88,90 @@ Street View **deep link** (free) instead of embedded Street View.
 **Decision:** Keep SQLite for now; treat Postgres + partitioning as a planned
 migration (engineering effort, not license cost).
 **Consequence:** Retention + auto-vacuum buy time until the migration.
+
+## D14 — "Admin Dock" mirrors legacy's misplaced set
+**Context:** Our old Misplaced view was a spatial heuristic (~1,100 bikes far
+from any station). Legacy's misplaced list is ~8 bikes: those the legacy cloud
+marks `dockStatus: ADMIN_DOCKED` with `stationId: null` (i.e. support ended the
+ride off-dock).
+**Decision:** Store legacy's top-level `dockStatus` verbatim in
+`bikes.legacy_dock_status`. The BFF "Admin Dock" list (and pill count) mirrors
+legacy: `legacy_dock_status == ADMIN_DOCKED AND station_id IS NULL`. Spatial
+`nearest station / distance` is kept only as enrichment on each card.
+**Consequence:** The count/cards match legacy exactly. Local `dock_status`
+(ground truth) is untouched; this is a separate legacy-shadow field.
+
+## D15 — Support "Flag Queue" derived from legacy service states
+**Context:** Support flags a bike for retrieval by setting its legacy service
+state (e.g. `Functional → Collect` or `Functional → Service On Site`). They also
+admin-dock bikes. These arrive in the already-synced event stream, so JOCO OS can
+mirror the queue without reading any WhatsApp channel or writing to legacy.
+**Decision:** `GET /api/v1/fleet/flag-queue` exposes open flags only:
+- **Attributed** (`Collect`, `Service On Site`): latest
+  `SERVICE_STATE_UPDATED` event gives flagger + time. Ranked by a 60% age / 40%
+  battery urgency blend; `is_fresh` = flagged within `FLAG_FRESH_HOURS` (1).
+- **Admin Docks** (`legacy_dock_status == ADMIN_DOCKED`, all 67): legacy gives no
+  reliable flagger or flag time here, so they are returned in a separate section,
+  ranked by battery, labelled unattributed.
+`Inspect` is a distinct concept and is excluded.
+**Consequence:** Supervisors get one live retrieval queue (currently ~165:
+32 Collect + 92 Service On Site + 67 Admin Dock) instead of manually parsing a
+WhatsApp channel. Note: the queue counts **all** `ADMIN_DOCKED` (67), whereas the
+legacy-mirroring "Admin Dock" tab (D14) counts `ADMIN_DOCKED AND station_id IS
+NULL` (9); reconcile if the narrower set is preferred.
+
+## D16 — Trip Watch: the 6-hour recovery report is generated locally
+**Context:** Support maintains a "NEW YORK - 6 HOUR REPORT" (WhatsApp): active
+rentals over 6h bucketed NEED TO RECOVER vs NO ACTION REQUIRED, with bike code,
+customer email, and trip age. Every field was verified derivable from the local
+mirror (rentals + customers + bikes); the only human-only inputs are call
+outcomes ("went to voicemail") and physical diagnoses.
+**Decision:** Generate the report locally every 6 hours at fixed boundaries
+(06:00/12:00/18:00/00:00 local) into `trip_reports`/`trip_report_rows`, plus
+on-demand regeneration. An ongoing trip = bike `is_in_rental=True` paired with
+its most recent ACTIVE rental older than 6h (one row per bike — avoids stale
+duplicate ACTIVE rows in the mirror). NEED TO RECOVER = state `INSPECT` or
+`COLLECT`. Call outcomes are **local-only annotations**; the legacy API is never
+written. `INSPECT` is a third attributed flag (distinct from Collect and
+Service On Site) in the flag queue and map.
+**Consequence:** The WhatsApp report is replaced by a live local one with
+identical formatting ("Copy as WhatsApp"), and nothing is hidden: the local
+report is comprehensive (~300 long trips) where the WhatsApp one is a
+human-triaged subset (~30). The rentals sync-lag fix backfills event-referenced
+rentals missing locally (max 3 bikes/cycle, 1h cooldown, 3 attempts per rental).
+
+## D17 — Map mirrors the legacy filter module; positions refresh on demand
+**Context:** The legacy dashboard map plots exactly the bikes matching a
+service-state filter (e.g. "Showing 41" for Collect) with live positions,
+because it *is* the source. JOCO OS's map blended four flag types (126 dots)
+and its undocked positions could trail up to 24h — the bulk legacy endpoint
+carries no position, so positions only update via the event stream.
+**Decision:** The Live Map gets legacy-style per-state filter checkboxes
+(Collect, Inspect, Service On Site, Admin Dock) with counts and a
+"Showing N" label — defaulting to Collect + Inspect. A "Refresh positions"
+button issues bounded per-bike detail GETs (`/vehicles/{id}`, read-only) for
+undocked flagged bikes, stalest first — capped at 40 per call with a 60s
+cooldown. Docked bikes are skipped: their dot is the dock's coordinates and
+cannot drift. The detail GET also refreshes state and battery for those bikes.
+**Consequence:** Dots correspond one-to-one with the bikes a supervisor
+expects for the active filter, at legacy-level freshness, without hammering
+legacy (≤40 GETs per manual refresh; the hourly full sync remains the
+background safety net).
+
+## D18 — Same-origin API + map view modes, station toggle, search
+**Context:** The frontend hardcoded `http://localhost:8000/api/v1` in three
+files, so any browser other than the developer's own machine loaded a data-less
+shell (`localhost` = the viewer's device). Also, the map mixed ~40 station
+dock-count chips with bike dots and had no whole-fleet view, making it feel
+less precise than the legacy map (whose zoomed-out view is cluster aggregates).
+**Decision:** The frontend calls **same-origin relative `/api/v1`** everywhere
+(dev: Vite `/api` proxy; prod: FastAPI serving the built frontend). The map has
+a **Flagged/Fleet view toggle** (Fleet = all ~2,055 bikes in slate, clustered —
+mirroring the legacy bubble view), **station chips default OFF** with a toggle,
+**bike-ID search** that flies to the bike (auto-switching to Fleet view for
+non-flagged bikes), and **auto position-refresh on map open** (the bounded
+D17 refresh; backend cooldown prevents hammering). FIT ALL now fits the bounds
+of the shown bikes.
+**Consequence:** The app is deployable behind any host/proxy with zero code
+changes, and the map reads like legacy's while keeping per-bike precision and
+freshness tooling.

@@ -89,7 +89,11 @@ class ShiftDispatchOptimizer:
 
             is_low_batt = (b.battery_pct or 0) < 20
             is_defective = b.service_state_code in ["COLLECT", "SERVICE_WORKSHOP", "SERVICE_EXTERNAL", "SERVICE_ON_SITE"]
-            is_hold = b.is_admin_locked or b.dock_status == "ADMIN_DOCKED"
+            is_hold = (
+                b.is_admin_locked
+                or b.dock_status == "ADMIN_DOCKED"
+                or (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED"
+            )
 
             # GEOFENCE CHECK: Include bikes only if NOT physically inside depot
             if (is_low_batt or is_defective or is_hold) and not cls.is_inside_depot(lat, lng):

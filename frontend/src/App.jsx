@@ -7,8 +7,10 @@ import UnconfirmedRentableDrawer from "./components/UnconfirmedRentableDrawer.js
 import CollectsDrawer from "./components/CollectsDrawer.jsx";
 import LowBatteryDrawer from "./components/LowBatteryDrawer.jsx";
 import AuditDrawer from "./components/AuditDrawer.jsx";
+import FlagQueueDrawer from "./components/FlagQueueDrawer.jsx";
+import TripWatchDrawer from "./components/TripWatchDrawer.jsx";
 
-const API_BASE = "http://localhost:8000/api/v1";
+const API_BASE = "/api/v1";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("map");
@@ -17,6 +19,8 @@ export default function App() {
   const [branchFilter, setBranchFilter] = useState(1);
   const branchFilterRef = useRef(1);
   const [vehicles, setVehicles] = useState([]);
+  const [flagQueue, setFlagQueue] = useState(null);
+  const [tripWatch, setTripWatch] = useState(null);
   const [misplacedBikes, setMisplacedBikes] = useState([]);
   const [maintenanceTickets, setMaintenanceTickets] = useState([]);
   const [parityAudit, setParityAudit] = useState(null);
@@ -43,6 +47,42 @@ export default function App() {
     [vehicles]
   );
 
+  const flaggedVehicles = useMemo(() => {
+    const out = [];
+    for (const v of vehicles) {
+      const local = (v.service_state_code || "").toUpperCase();
+      const legacy = (v.legacy_service_state_code || "").toUpperCase();
+      const isCollect = local === "COLLECT" || legacy === "COLLECT";
+      const isOnSite = local === "SERVICE_ON_SITE" || legacy === "SERVICE_ON_SITE";
+      const isInspect = local === "INSPECT" || legacy === "INSPECT";
+      const isAdmin = (v.legacy_dock_status || "").toUpperCase() === "ADMIN_DOCKED";
+      if (isCollect || isOnSite || isInspect || isAdmin) {
+        out.push({
+          ...v,
+          flag_type: isCollect
+            ? "COLLECT"
+            : isOnSite
+            ? "SERVICE_ON_SITE"
+            : isInspect
+            ? "INSPECT"
+            : "ADMIN_DOCK",
+        });
+      }
+    }
+    return out;
+  }, [vehicles]);
+
+  const flagFreshById = useMemo(() => {
+    const m = {};
+    for (const e of flagQueue?.attributed || []) m[e.bike_id] = e.is_fresh;
+    return m;
+  }, [flagQueue]);
+
+  const flagVehicles = useMemo(
+    () => flaggedVehicles.map((v) => ({ ...v, is_fresh: Boolean(flagFreshById[v.id]) })),
+    [flaggedVehicles, flagFreshById]
+  );
+
   const [showRouteModal, setShowRouteModal] = useState(false);
   const [showDiscrepancyDrawer, setShowDiscrepancyDrawer] = useState(false);
   const [showUnconfirmedDrawer, setShowUnconfirmedDrawer] = useState(false);
@@ -52,6 +92,8 @@ export default function App() {
   const [lowBatteryEvents, setLowBatteryEvents] = useState({});
   const [showAuditDrawer, setShowAuditDrawer] = useState(false);
   const [auditSummary, setAuditSummary] = useState(null);
+  const [showFlagDrawer, setShowFlagDrawer] = useState(false);
+  const [showTripWatchDrawer, setShowTripWatchDrawer] = useState(false);
   const [routeManifest, setRouteManifest] = useState(null);
   const [dispatchParams, setDispatchParams] = useState({
     vehicle_type: "UHAUL",
@@ -61,6 +103,7 @@ export default function App() {
   });
 
   const [loading, setLoading] = useState(true);
+  const [initialLoad, setInitialLoad] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
@@ -73,64 +116,76 @@ export default function App() {
   });
 
   const fetchData = async () => {
-    try {
-      setLoading(true);
-      const branchQuery =
-        branchFilterRef.current === 0
-          ? "all_branches=true"
-          : `branch_id=${branchFilterRef.current}`;
-      const [stationsRes, vehiclesRes, misplacedRes, ticketsRes, parityRes, rentableRes, collectRes, lowBattRes, auditRes] = await Promise.all([
-        fetch(`${API_BASE}/stations?${branchQuery}`),
-        fetch(`${API_BASE}/vehicles`),
-        fetch(`${API_BASE}/fleet/misplaced`),
-        fetch(`${API_BASE}/maintenance/recent`),
-        fetch(`${API_BASE}/fleet/parity-audit`),
-        fetch(`${API_BASE}/fleet/rentable-summary`),
-        fetch(`${API_BASE}/fleet/collect-events`),
-        fetch(`${API_BASE}/fleet/low-battery-events`),
-        fetch(`${API_BASE}/audit/summary`),
-      ]);
+    setLoading(true);
+    const branchQuery =
+      branchFilterRef.current === 0
+        ? "all_branches=true"
+        : `branch_id=${branchFilterRef.current}`;
+    const getJson = (url) =>
+      fetch(url, { signal: AbortSignal.timeout(40000) })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
 
-      const stData = stationsRes.ok ? await stationsRes.json() : [];
-      let vData = vehiclesRes.ok ? await vehiclesRes.json() : [];
+    const jobs = [
+      getJson(`${API_BASE}/stations?${branchQuery}`).then((d) => {
+        const list = Array.isArray(d) ? d : d?.stations;
+        if (Array.isArray(list)) {
+          setStations(list);
+          setSelectedStation((prev) =>
+            prev
+              ? list.find(
+                  (s) => (s.station_id || s.id) === (prev.station_id || prev.id)
+                ) || prev
+              : prev
+          );
+        }
+      }),
+      getJson(`${API_BASE}/vehicles`).then((d) => {
+        const list = Array.isArray(d) ? d : d?.vehicles;
+        if (Array.isArray(list)) {
+          const sorted = list.sort((a, b) => {
+            const dateA = new Date(a.updated_at || a.last_online || 0);
+            const dateB = new Date(b.updated_at || b.last_online || 0);
+            return dateB - dateA;
+          });
+          setVehicles(sorted);
+          setSelectedVehicle((prev) =>
+            prev ? sorted.find((v) => v.id === prev.id) || prev : prev
+          );
+        }
+      }),
+      getJson(`${API_BASE}/fleet/misplaced`).then((d) => {
+        if (Array.isArray(d)) setMisplacedBikes(d);
+      }),
+      getJson(`${API_BASE}/maintenance/recent`).then((d) => {
+        if (Array.isArray(d)) setMaintenanceTickets(d);
+      }),
+      getJson(`${API_BASE}/fleet/parity-audit`).then((d) => {
+        if (d) setParityAudit(d);
+      }),
+      getJson(`${API_BASE}/fleet/rentable-summary`).then((d) => {
+        if (d) setRentableSummary(d);
+      }),
+      getJson(`${API_BASE}/fleet/collect-events`).then((d) => {
+        if (d) setCollectEvents(d.events || {});
+      }),
+      getJson(`${API_BASE}/fleet/low-battery-events`).then((d) => {
+        if (d) setLowBatteryEvents(d.events || {});
+      }),
+      getJson(`${API_BASE}/audit/summary`).then((d) => {
+        if (d) setAuditSummary(d);
+      }),
+      getJson(`${API_BASE}/fleet/flag-queue`).then((d) => {
+        if (d) setFlagQueue(d);
+      }),
+      getJson(`${API_BASE}/fleet/trip-watch`).then((d) => {
+        if (d) setTripWatch(d);
+      }),
+    ];
 
-      vData = vData.sort((a, b) => {
-        const dateA = new Date(a.updated_at || a.last_online || 0);
-        const dateB = new Date(b.updated_at || b.last_online || 0);
-        return dateB - dateA;
-      });
-
-      setStations(stData);
-      setVehicles(vData);
-      setMisplacedBikes(misplacedRes.ok ? await misplacedRes.json() : []);
-      setMaintenanceTickets(ticketsRes.ok ? await ticketsRes.json() : []);
-      if (parityRes.ok) setParityAudit(await parityRes.json());
-      if (rentableRes.ok) setRentableSummary(await rentableRes.json());
-      if (collectRes.ok) {
-        const collectData = await collectRes.json();
-        setCollectEvents(collectData.events || {});
-      }
-      if (lowBattRes.ok) {
-        const lowData = await lowBattRes.json();
-        setLowBatteryEvents(lowData.events || {});
-      }
-      if (auditRes.ok) setAuditSummary(await auditRes.json());
-
-      setSelectedVehicle((prev) =>
-        prev ? vData.find((v) => v.id === prev.id) || prev : null
-      );
-      setSelectedStation((prev) =>
-        prev
-          ? stData.find(
-              (s) => (s.station_id || s.id) === (prev.station_id || prev.id)
-            ) || prev
-          : null
-      );
-    } catch (err) {
-      console.error("API Error:", err);
-    } finally {
-      setLoading(false);
-    }
+    await Promise.allSettled(jobs);
+    setLoading(false);
+    setInitialLoad(false);
   };
 
   useEffect(() => {
@@ -146,7 +201,11 @@ export default function App() {
         fetchData();
       };
     } catch (e) {}
+    const pollId = setInterval(() => {
+      fetchData();
+    }, 20000);
     return () => {
+      clearInterval(pollId);
       if (eventSource) eventSource.close();
     };
   }, []);
@@ -155,6 +214,74 @@ export default function App() {
     branchFilterRef.current = branchFilter;
     fetchData();
   }, [branchFilter]);
+
+  const handleRegenerateTripWatch = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/fleet/trip-watch/generate`, { method: "POST" });
+      if (res.ok) setTripWatch(await res.json());
+    } catch (e) {}
+  };
+
+  const handleAnnotateTripRow = async (rowId, payload) => {
+    setTripWatch((prev) => {
+      if (!prev) return prev;
+      const patch = (rows) =>
+        (rows || []).map((r) => (r.id === rowId ? { ...r, ...payload } : r));
+      return {
+        ...prev,
+        needs_recovery: patch(prev.needs_recovery),
+        no_action: patch(prev.no_action),
+      };
+    });
+    try {
+      await fetch(`${API_BASE}/fleet/trip-watch/rows/${rowId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch (e) {}
+  };
+
+  const handleRefreshPositions = async () => {
+    try {
+      await fetch(`${API_BASE}/fleet/flag-queue/refresh-positions`, { method: "POST" });
+    } catch (e) {}
+    await fetchData();
+  };
+
+  useEffect(() => {
+    if (!showFlagDrawer) return;
+    let cancelled = false;
+    fetch(`${API_BASE}/fleet/flag-queue?refresh_events=true`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d) setFlagQueue(d);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [showFlagDrawer]);
+
+  const selStationId = selectedStation?.station_id || selectedStation?.id;
+  useEffect(() => {
+    if (!selStationId) return;
+    let cancelled = false;
+    fetch(`${API_BASE}/stations/${selStationId}?refresh=true`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        setSelectedStation((prev) =>
+          prev && (prev.station_id || prev.id) === (d.station_id || d.id)
+            ? { ...prev, ...d }
+            : prev
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selStationId]);
 
   useEffect(() => {
     if (!selectedStation) return;
@@ -278,8 +405,30 @@ export default function App() {
         overflow: "hidden",
         margin: 0,
         padding: 0,
+        position: "relative",
       }}
     >
+      {initialLoad && (
+        <div
+          style={{
+            position: "absolute",
+            top: "76px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 80,
+            background: "rgba(15,23,42,0.95)",
+            border: "1px solid #334155",
+            color: "#E2E8F0",
+            padding: "8px 18px",
+            borderRadius: "999px",
+            fontSize: "12px",
+            fontWeight: 700,
+            letterSpacing: "0.02em",
+          }}
+        >
+          Syncing telemetry…
+        </div>
+      )}
       {/* HEADER */}
       <header
         style={{
@@ -410,7 +559,7 @@ export default function App() {
               color: activeTab === "misplaced" ? "#000000" : "#8A96A3",
             }}
           >
-            📍 Misplaced ({misplacedBikes.length})
+            📍 Admin Dock ({misplacedBikes.length})
           </button>
           <button
             onClick={() => setActiveTab("maintenance")}
@@ -500,7 +649,7 @@ export default function App() {
           borderBottom: "1px solid rgba(255,255,255,0.06)",
           padding: "10px 24px",
           display: "grid",
-          gridTemplateColumns: "repeat(6, 1fr)",
+          gridTemplateColumns: "repeat(8, 1fr)",
           gap: "12px",
         }}
       >
@@ -695,6 +844,98 @@ export default function App() {
           </span>
         </button>
 
+        <button
+          onClick={() => setShowFlagDrawer(true)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "6px 14px",
+            borderRadius: "10px",
+            backgroundColor: "#12161A",
+            border: "1px solid rgba(245,158,11,0.25)",
+            cursor: "pointer",
+            textAlign: "left",
+          }}
+        >
+          <div>
+            <span
+              style={{
+                fontSize: "9px",
+                fontWeight: "bold",
+                color: "#8A96A3",
+                textTransform: "uppercase",
+              }}
+            >
+              Flagged by Support
+            </span>
+            <div style={{ fontSize: "17px", fontWeight: "900", color: "#F59E0B" }}>
+              {flagQueue?.summary?.total ?? flaggedVehicles.length} Units
+            </div>
+            <div style={{ fontSize: "9px", color: "#F59E0B", fontWeight: "bold", marginTop: "2px" }}>
+              collect · inspect · admin dock →
+            </div>
+          </div>
+          <span
+            style={{
+              padding: "2px 7px",
+              fontSize: "9px",
+              fontWeight: "bold",
+              borderRadius: "999px",
+              backgroundColor: "rgba(245,158,11,0.15)",
+              color: "#F59E0B",
+            }}
+          >
+            {flagQueue?.summary?.fresh ? `${flagQueue.summary.fresh} new` : "Queue"}
+          </span>
+        </button>
+
+        <button
+          onClick={() => setShowTripWatchDrawer(true)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "6px 14px",
+            borderRadius: "10px",
+            backgroundColor: "#12161A",
+            border: "1px solid rgba(56,189,248,0.25)",
+            cursor: "pointer",
+            textAlign: "left",
+          }}
+        >
+          <div>
+            <span
+              style={{
+                fontSize: "9px",
+                fontWeight: "bold",
+                color: "#8A96A3",
+                textTransform: "uppercase",
+              }}
+            >
+              6H Trip Report
+            </span>
+            <div style={{ fontSize: "17px", fontWeight: "900", color: "#38BDF8" }}>
+              {tripWatch?.report?.needs_recovery ?? "—"} Recover
+            </div>
+            <div style={{ fontSize: "9px", color: "#38BDF8", fontWeight: "bold", marginTop: "2px" }}>
+              {tripWatch?.report?.total_trips ?? "—"} trips over 6h →
+            </div>
+          </div>
+          <span
+            style={{
+              padding: "2px 7px",
+              fontSize: "9px",
+              fontWeight: "bold",
+              borderRadius: "999px",
+              backgroundColor: "rgba(56,189,248,0.15)",
+              color: "#38BDF8",
+            }}
+          >
+            Watch
+          </span>
+        </button>
+
         <div
           style={{
             display: "flex",
@@ -798,11 +1039,13 @@ export default function App() {
           <div style={{ width: "100%", height: "100%", position: "relative" }}>
             <LiveFleetMap
               stations={stations}
-              vehicles={collectVehicles}
+              vehicles={vehicles}
+              flagVehicles={flagVehicles}
+              collectEvents={collectEvents}
               selectedStationId={selectedStation?.station_id || selectedStation?.id}
-              selectedVehicleId={selectedVehicle?.id}
               onSelectStation={(s) => setSelectedStation(s)}
               onSelectVehicle={(v) => setSelectedVehicle(v)}
+              onRefreshPositions={handleRefreshPositions}
             />
           </div>
         )}
@@ -1413,7 +1656,7 @@ export default function App() {
                 color: "#EF476F",
               }}
             >
-              📍 Automated Misplaced / Off-Dock Queue ({misplacedBikes.length})
+              📍 Admin-Docked Bikes ({misplacedBikes.length})
             </h2>
             <div
               style={{
@@ -1461,7 +1704,27 @@ export default function App() {
                         color: "#EF476F",
                       }}
                     >
-                      {m.classification}
+                      {m.legacy_dock_status || m.classification}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "12px", color: "#8A96A3" }}>
+                    <span>Address: </span>
+                    <strong style={{ color: "#FFFFFF" }}>
+                      {m.address || "—"}
+                    </strong>
+                  </div>
+                  <div style={{ display: "flex", gap: "16px", fontSize: "12px", color: "#8A96A3" }}>
+                    <span>
+                      Battery:{" "}
+                      <strong style={{ color: (m.battery_pct || 0) < 20 ? "#EF476F" : "#22C55E" }}>
+                        {m.battery_pct}%
+                      </strong>
+                    </span>
+                    <span>
+                      {m.is_online === false ? "Offline" : "Online"}
+                      {m.last_online
+                        ? ` · ${new Date(m.last_online).toLocaleString()}`
+                        : ""}
                     </span>
                   </div>
                   <div style={{ fontSize: "12px", color: "#8A96A3" }}>
@@ -1469,11 +1732,9 @@ export default function App() {
                     <strong style={{ color: "#FFFFFF" }}>
                       {m.nearest_station_name || "Unknown"}
                     </strong>
-                  </div>
-                  <div style={{ fontSize: "12px", color: "#8A96A3" }}>
-                    <span>Distance: </span>
+                    <span> · </span>
                     <strong style={{ color: "#D4FF00" }}>
-                      {m.distance_to_station_meters} meters away
+                      {Math.round(m.distance_to_station_meters || 0)} m
                     </strong>
                   </div>
                 </div>
@@ -1821,6 +2082,31 @@ export default function App() {
         }}
       />
 
+      <FlagQueueDrawer
+        isOpen={showFlagDrawer}
+        onClose={() => setShowFlagDrawer(false)}
+        queue={flagQueue}
+        stations={stations}
+        onSelectBike={(bikeId) => {
+          const v = vehicles.find((x) => x.id === bikeId);
+          if (v) setSelectedVehicle(v);
+          setShowFlagDrawer(false);
+        }}
+      />
+
+      <TripWatchDrawer
+        isOpen={showTripWatchDrawer}
+        onClose={() => setShowTripWatchDrawer(false)}
+        tripWatch={tripWatch}
+        onRegenerate={handleRegenerateTripWatch}
+        onAnnotate={handleAnnotateTripRow}
+        onSelectBike={(bikeId) => {
+          const v = vehicles.find((x) => x.id === bikeId);
+          if (v) setSelectedVehicle(v);
+          setShowTripWatchDrawer(false);
+        }}
+      />
+
       <AssetTelemetryDrawer
         selectedBike={selectedVehicle}
         onClose={() => setSelectedVehicle(null)}
@@ -2070,11 +2356,13 @@ export default function App() {
                     []).map((p) => {
                     const isOcc = p.state === "OCCUPIED";
                     const isRent = p.is_rentable;
+                    const hasTelemetry = p.is_charging !== null && p.is_charging !== undefined;
+                    const bikeBatt = p.bike_battery ?? p.port_battery_pct ?? 0;
 
                     let unrentableReason = null;
                     if (isOcc && !isRent) {
-                      if (p.bike_battery !== null && p.bike_battery < 20) {
-                        unrentableReason = `Dead Battery (${p.bike_battery}%)`;
+                      if (bikeBatt !== null && bikeBatt < 20) {
+                        unrentableReason = `Dead Battery (${bikeBatt}%)`;
                       } else if (
                         p.bike_state &&
                         p.bike_state !== "FUNCTIONAL"
@@ -2145,10 +2433,26 @@ export default function App() {
                                 fontWeight: "bold",
                               }}
                             >
-                              Bike {p.bike_name} ({p.bike_battery || 0}%) •{" "}
+                              Bike {p.bike_name} ({bikeBatt}%) •{" "}
                               {isRent
                                 ? "✔ Rentable"
                                 : `✖ ${unrentableReason || "Unrentable"}`}
+                            </span>
+                          )}
+                          {isOcc && !p.bike_name && (
+                            <span style={{ display: "block", fontSize: "10px", color: "#64748B", marginTop: "3px" }}>
+                              Occupied — bike unknown to legacy telemetry
+                            </span>
+                          )}
+                          {hasTelemetry && (
+                            <span style={{ display: "block", fontSize: "10px", marginTop: "3px", fontWeight: "bold", color: p.is_charging ? "#00FF66" : "#8A96A3" }}>
+                              {p.is_charging ? "⚡ Charging" : "Not charging"}
+                              {p.iot_battery_pct != null ? ` · dock iot ${p.iot_battery_pct}%` : ""}
+                            </span>
+                          )}
+                          {p.bike_state && (
+                            <span style={{ display: "block", fontSize: "10px", marginTop: "2px", color: "#8A96A3" }}>
+                              Service State • <strong style={{ color: "#CBD5E1" }}>{p.bike_state}</strong>
                             </span>
                           )}
                         </div>

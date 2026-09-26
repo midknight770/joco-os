@@ -1,16 +1,58 @@
 # app/database.py
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import declarative_base
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, text, event
+import asyncio
 import os
+
+
+class ReentrantAsyncLock:
+    """Process-wide write lock for SQLite (single-writer). Re-entrant per task,
+    so nested write sections in the same coroutine cannot deadlock."""
+
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self._owner = None
+        self._depth = 0
+
+    async def __aenter__(self):
+        task = asyncio.current_task()
+        if self._owner is task:
+            self._depth += 1
+            return self
+        await self._lock.acquire()
+        self._owner = task
+        self._depth = 1
+        return self
+
+    async def __aexit__(self, *exc):
+        if self._owner is not asyncio.current_task():
+            return False
+        self._depth -= 1
+        if self._depth == 0:
+            self._owner = None
+            self._lock.release()
+        return False
+
+
+DB_WRITE_LOCK = ReentrantAsyncLock()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./joco_fleet.db")
 
 _engine_kwargs = {"echo": False}
 if DATABASE_URL.startswith("sqlite"):
-    _engine_kwargs["connect_args"] = {"timeout": 30}
+    _engine_kwargs["connect_args"] = {"timeout": 60}
 
 engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
+
+if DATABASE_URL.startswith("sqlite"):
+    @event.listens_for(engine.sync_engine, "connect")
+    def _sqlite_on_connect(dbapi_conn, _record):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA busy_timeout=60000")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.close()
 
 # CRITICAL: expire_on_commit=False prevents lazy-load errors
 AsyncSessionLocal = async_sessionmaker(
@@ -35,6 +77,19 @@ def _apply_lightweight_migrations(conn):
         "stations": [
             ("branch_id", "INTEGER"),
             ("branch_name", "VARCHAR"),
+        ],
+        "bikes": [
+            ("legacy_dock_status", "VARCHAR"),
+        ],
+        "station_ports": [
+            ("vehicle_id", "INTEGER"),
+            ("vehicle_name", "VARCHAR"),
+            ("battery_pct", "INTEGER"),
+            ("iot_battery_pct", "INTEGER"),
+            ("is_charging", "BOOLEAN"),
+            ("is_docked", "BOOLEAN"),
+            ("last_docked_at", "TIMESTAMP"),
+            ("telemetry_updated_at", "TIMESTAMP"),
         ],
     }
 

@@ -50,6 +50,15 @@ class StationPort(Base):
     state = Column(String(20), default="VACANT")
     is_faulty = Column(Boolean, default=False)
     bike_id = Column(Integer, nullable=True)
+    # Per-dock vehicle telemetry from legacy /stations/{id} (vehicleLatestState)
+    vehicle_id = Column(Integer, nullable=True, index=True)
+    vehicle_name = Column(String(50), nullable=True)
+    battery_pct = Column(Integer, nullable=True)
+    iot_battery_pct = Column(Integer, nullable=True)
+    is_charging = Column(Boolean, nullable=True)
+    is_docked = Column(Boolean, nullable=True)
+    last_docked_at = Column(DateTime, nullable=True)
+    telemetry_updated_at = Column(DateTime, nullable=True)
     last_updated = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     station = relationship("Station", back_populates="ports")
@@ -75,6 +84,7 @@ class Bike(Base):
     service_state_code = Column(String(50), default="FUNCTIONAL")
     is_available = Column(Boolean, default=False)
     dock_status = Column(String(50), default="UNDOCKED")
+    legacy_dock_status = Column(String(50), nullable=True)
     station_id = Column(Integer, ForeignKey("stations.id"), nullable=True)
     in_custody_of = Column(String(100), nullable=True)
 
@@ -294,3 +304,42 @@ class VehicleDamage(Base):
     created_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, nullable=True, index=True)
     synced_at = Column(DateTime, default=datetime.utcnow)
+
+
+class TripReport(Base):
+    """Locally-generated 6-hour recovery report (Trip Watch).
+
+    Mirrors the WhatsApp 'NEW YORK - 6 HOUR REPORT': a snapshot of every active
+    rental older than the threshold, bucketed NEED TO RECOVER vs NO ACTION.
+    Generated from the local mirror only; legacy is never written.
+    """
+    __tablename__ = "trip_reports"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    generated_at = Column(DateTime, default=datetime.utcnow, index=True)
+    trigger = Column(String(20), default="scheduled")
+    total_trips = Column(Integer, default=0)
+    needs_recovery = Column(Integer, default=0)
+    no_action = Column(Integer, default=0)
+    rows = relationship("TripReportRow", back_populates="report", cascade="all, delete-orphan")
+
+
+class TripReportRow(Base):
+    __tablename__ = "trip_report_rows"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    report_id = Column(Integer, ForeignKey("trip_reports.id", ondelete="CASCADE"), nullable=False, index=True)
+    rental_id = Column(Integer, nullable=True, index=True)
+    bike_id = Column(Integer, nullable=False, index=True)
+    bike_name = Column(String(50), nullable=False)
+    customer_email = Column(String(255), nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    age_seconds = Column(Integer, nullable=True)
+    bucket = Column(String(20), nullable=False, index=True)
+    service_state_code = Column(String(50), nullable=True)
+    battery_pct = Column(Integer, nullable=True)
+    is_online = Column(Boolean, default=True)
+    lat = Column(Float, nullable=True)
+    lng = Column(Float, nullable=True)
+    address = Column(Text, nullable=True)
+    call_outcome = Column(String(30), nullable=True)
+    outcome_notes = Column(Text, nullable=True)
+    report = relationship("TripReport", back_populates="rows")

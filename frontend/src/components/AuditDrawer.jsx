@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { parseUtc, formatWhen } from '../utils/geo.js';
 
-const API_BASE = 'http://localhost:8000/api/v1';
+const API_BASE = '/api/v1';
 
 export default function AuditDrawer({ isOpen, onClose, summary, onSelectBike }) {
   const [running, setRunning] = useState(false);

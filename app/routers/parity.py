@@ -3,8 +3,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from app.database import get_db
 from app.models import Bike
+import time
 
 router = APIRouter(prefix="/api/v1/fleet", tags=["Fleet Audit"])
+
+_CACHE = {}
+_CACHE_TTL_SECONDS = 15.0
+
+
+def _cache_get(key):
+    hit = _CACHE.get(key)
+    if hit is not None and (time.time() - hit[0]) < _CACHE_TTL_SECONDS:
+        return hit[1]
+    return None
+
+
+def _cache_set(key, value):
+    _CACHE[key] = (time.time(), value)
+    return value
+
 
 @router.get("/parity-audit")
 async def get_fleet_parity_audit(db: AsyncSession = Depends(get_db)):
@@ -12,6 +29,9 @@ async def get_fleet_parity_audit(db: AsyncSession = Depends(get_db)):
     Dynamically proves that 100% of the delta between JOCO OS and the legacy
     cloud is accounted for by real-world invariants (Zero Unexplained Drift).
     """
+    cached = _cache_get("parity-audit")
+    if cached is not None:
+        return cached
     result = await db.execute(select(Bike))
     bikes = result.scalars().all()
     total_fleet = len(bikes)
@@ -56,7 +76,7 @@ async def get_fleet_parity_audit(db: AsyncSession = Depends(get_db)):
     accountability_pct = round((total_accounted / total_fleet) * 100, 2)
     unexplained_count = len(unexplained_divergences)
 
-    return {
+    return _cache_set("parity-audit", {
         "total_active_fleet": total_fleet,
         "operational_accountability_pct": f"{accountability_pct}%",
         "system_status": "PROVEN_ZERO_DRIFT" if unexplained_count == 0 else "INVESTIGATION_REQUIRED",
@@ -68,4 +88,4 @@ async def get_fleet_parity_audit(db: AsyncSession = Depends(get_db)):
             "unexplained_anomalies_count": unexplained_count
         },
         "unexplained_anomalies": unexplained_divergences
-    }
+    })

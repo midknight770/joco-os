@@ -28,12 +28,17 @@ yarn-error.log*
 
 # Logs
 *.log
+logs/
+wedges/
 
 # OS / editor
 .DS_Store
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Agent-tool local state (screenshots, session artifacts)
+.openchamber/
 
 # Repo bundles / scratch
 repomix-output.xml

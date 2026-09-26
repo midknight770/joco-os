@@ -15,7 +15,7 @@ from app.models import (
     Bike, Station, StationPort, FleetEvent,
     Customer, Rental, RentalTrack, SyncState, VehicleDamage
 )
-from app.database import AsyncSessionLocal, engine
+from app.database import AsyncSessionLocal, engine, DB_WRITE_LOCK
 from app.config import settings
 from app.services.reconciler import reconcile_bike
 
@@ -172,6 +172,8 @@ class LegacyFleetSyncer:
         logger.info("🧭 FULL sync: all vehicles, event stream catch-up, track pruning...")
         await cls._sync_all_vehicles(db)
         await cls.sync_event_stream(db, broadcast_callback=broadcast_callback)
+        await cls.sync_station_details_sweep(db)
+        await cls.sync_flag_events_sweep(db)
         await cls.prune_rental_tracks(db)
         await cls.prune_fleet_events(db)
         await cls.prune_rentals(db)
@@ -198,7 +200,8 @@ class LegacyFleetSyncer:
                 f"🚀 Legacy Fleet Syncer started. Incremental every {interval}s, "
                 f"full reconciliation every {full_every}."
             )
-            last_full = None
+            last_full = datetime.utcnow() - full_every + timedelta(minutes=2)
+            await asyncio.sleep(15)
             while True:
                 try:
                     async with AsyncSessionLocal() as db:
@@ -245,73 +248,166 @@ class LegacyFleetSyncer:
                 f"({total_ports} ports) over {pages} page(s)"
             )
         except Exception as e:
+            await db.rollback()
             logger.error(f"Station sync error: {e}", exc_info=True)
 
     @classmethod
     async def process_legacy_stations_batch(cls, stations_data: list, db: AsyncSession) -> dict:
-        """Upserts raw legacy station payloads (with their ports) into the local DB."""
-        if not stations_data:
-            return {"synced_stations": 0, "synced_ports": 0}
-
-        synced_stations = 0
-        synced_ports = 0
-
-        for s in stations_data:
-            station_id = s.get("id")
-            if not station_id:
-                continue
-
-            stmt = (
-                select(Station)
-                .options(selectinload(Station.ports))
-                .where(Station.id == station_id)
-            )
-            station = (await db.execute(stmt)).scalar_one_or_none()
-            if not station:
-                station = Station(id=station_id)
-                db.add(station)
-
-            station.name = s.get("name") or f"Station {station_id}"
-            station.address = s.get("address")
-            station.state = s.get("state", "OPERATIONAL")
-            branch = s.get("branch") or {}
-            station.branch_id = s.get("branchId") or branch.get("id")
-            station.branch_name = branch.get("name")
-
-            pos = s.get("position") or {}
-            coords = pos.get("coordinates") or []
-            if len(coords) >= 2:
-                station.lng = float(coords[0])
-                station.lat = float(coords[1])
-
-            ports_data = s.get("ports") or []
-            station.total_docks = s.get("totalDocks") or len(ports_data)
-
-            new_port_ids = set()
-            for p_data in ports_data:
-                port_id = p_data.get("id")
-                if not port_id:
+        async with DB_WRITE_LOCK:
+            synced_stations = 0
+            synced_ports = 0
+            for s in stations_data:
+                station_id = s.get("id")
+                if not station_id:
                     continue
-                new_port_ids.add(port_id)
-                port = next((p for p in station.ports if p.id == port_id), None)
-                if not port:
-                    port = StationPort(id=port_id, station_id=station.id)
-                    db.add(port)
-                port.state = p_data.get("state", "VACANT")
-                port.bike_id = p_data.get("bikeId")
-                port.is_faulty = False
-                port.last_updated = datetime.utcnow()
-                synced_ports += 1
+                try:
+                    # SAVEPOINT: one poison station (e.g. a brand-new station that
+                    # is missing locally) can never abort the whole batch again.
+                    async with db.begin_nested():
+                        synced_ports += await cls._process_one_station(s, db)
+                    synced_stations += 1
+                except Exception as e:
+                    logger.warning(f"⚠️ Station {station_id} sync failed (isolated, skipped): {e}")
+            await db.commit()
+            return {"synced_stations": synced_stations, "synced_ports": synced_ports}
 
-            for port in list(station.ports):
-                if port.id not in new_port_ids:
-                    await db.delete(port)
+    @classmethod
+    async def _process_one_station(cls, s: dict, db: AsyncSession, telemetry: bool = False) -> int:
+        """Upsert one legacy station payload + its ports. Returns ports written.
 
-            station.updated_at = datetime.utcnow()
-            synced_stations += 1
+        Never touches lazy relationship attributes (that is what killed station
+        sync with MissingGreenlet) — port rows are always queried explicitly.
+        `telemetry=True` (from /stations/{id} detail payloads) also ingests the
+        per-dock vehicleLatestState; list payloads omit it, so telemetry=False
+        preserves whatever was last ingested."""
+        station_id = s.get("id")
+        if not station_id:
+            return 0
 
-        await db.commit()
-        return {"synced_stations": synced_stations, "synced_ports": synced_ports}
+        stmt = select(Station).where(Station.id == station_id)
+        station = (await db.execute(stmt)).scalar_one_or_none()
+        if not station:
+            station = Station(id=station_id)
+            db.add(station)
+
+        station.name = s.get("name") or f"Station {station_id}"
+        station.address = s.get("address")
+        station.state = s.get("state", "OPERATIONAL")
+        branch = s.get("branch") or {}
+        station.branch_id = s.get("branchId") or branch.get("id")
+        station.branch_name = branch.get("name")
+
+        pos = s.get("position") or {}
+        coords = pos.get("coordinates") or []
+        if len(coords) >= 2:
+            station.lng = float(coords[0])
+            station.lat = float(coords[1])
+
+        ports_data = s.get("ports") or []
+        station.total_docks = s.get("totalDocks") or len(ports_data)
+
+        existing_ports = (await db.execute(
+            select(StationPort).where(StationPort.station_id == station_id)
+        )).scalars().all()
+        ports_by_id = {p.id: p for p in existing_ports}
+
+        new_port_ids = set()
+        synced_ports = 0
+        for p_data in ports_data:
+            port_id = p_data.get("id")
+            if not port_id:
+                continue
+            new_port_ids.add(port_id)
+            port = ports_by_id.get(port_id)
+            if not port:
+                port = StationPort(id=port_id, station_id=station_id)
+                db.add(port)
+            else:
+                port.station_id = station_id
+            port.state = p_data.get("state", "VACANT")
+            port.bike_id = p_data.get("bikeId")
+            port.is_faulty = False
+            port.last_updated = datetime.utcnow()
+
+            vls_list = p_data.get("vehicleLatestState") or []
+            v = vls_list[0] if isinstance(vls_list, list) and vls_list else None
+            if telemetry:
+                if v:
+                    vehicle = v.get("vehicle") or {}
+                    port.vehicle_id = vehicle.get("id")
+                    port.vehicle_name = vehicle.get("name")
+                    port.battery_pct = v.get("batteryPct")
+                    port.iot_battery_pct = v.get("iotBatteryPct")
+                    port.is_charging = v.get("isCharging")
+                    port.is_docked = v.get("isDocked")
+                    port.last_docked_at = cls._parse_dt(v.get("lastDocked"))
+                    port.telemetry_updated_at = cls._parse_dt(v.get("updatedAt"))
+                else:
+                    # Occupied dock with no telemetry = legacy genuinely does not
+                    # know which bike (if any) is in it. Clear our view too.
+                    port.vehicle_id = None
+                    port.vehicle_name = None
+                    port.battery_pct = None
+                    port.iot_battery_pct = None
+                    port.is_charging = None
+                    port.is_docked = None
+                    port.last_docked_at = None
+                    port.telemetry_updated_at = None
+            synced_ports += 1
+
+        stale_ids = [p.id for p in existing_ports if p.id not in new_port_ids]
+        if stale_ids:
+            await db.execute(delete(StationPort).where(StationPort.id.in_(stale_ids)))
+
+        station.updated_at = datetime.utcnow()
+        return synced_ports
+
+    STATION_DETAIL_SWEEP_PER_RUN = 25
+    STATION_DETAIL_SWEEP_CURSOR = "station_detail_cursor"
+
+    @classmethod
+    async def sync_station_detail(cls, db: AsyncSession, station_id: int) -> Optional[dict]:
+        """GET /stations/{id} (read-only) and upsert the station + ports WITH
+        per-dock vehicle telemetry (charging, batteries, bike identity) — the
+        list feed omits that block entirely."""
+        resp = await request_with_auth_retry("GET", f"{LegacyConfig.BASE}/stations/{station_id}")
+        if resp.status_code != 200:
+            logger.warning(f"Station detail fetch failed for {station_id}: {resp.status_code}")
+            return None
+        payload = resp.json()
+        s = payload.get("data") if isinstance(payload, dict) and "data" in payload else payload
+        if not isinstance(s, dict) or not s.get("id"):
+            return None
+        async with DB_WRITE_LOCK:
+            await cls._process_one_station(s, db, telemetry=True)
+            await db.commit()
+        return s
+
+    @classmethod
+    async def sync_station_details_sweep(cls, db: AsyncSession) -> Dict:
+        """Refresh per-dock telemetry for a bounded rotating slice of stations.
+        With STATION_DETAIL_SWEEP_PER_RUN=25 and an hourly full_sync, all
+        stations are covered every ~3 hours."""
+        ids = (await db.execute(select(Station.id).order_by(Station.id))).scalars().all()
+        if not ids:
+            return {"refreshed": 0, "slice": 0}
+        cursor_row = await cls._get_state(db, cls.STATION_DETAIL_SWEEP_CURSOR)
+        try:
+            cursor = int(cursor_row) if cursor_row else 0
+        except ValueError:
+            cursor = 0
+        take = min(cls.STATION_DETAIL_SWEEP_PER_RUN, len(ids))
+        slice_ids = [ids[(cursor + i) % len(ids)] for i in range(take)]
+        refreshed = 0
+        for sid in slice_ids:
+            try:
+                if await cls.sync_station_detail(db, sid) is not None:
+                    refreshed += 1
+            except Exception as e:
+                logger.warning(f"Station detail sweep failed for {sid}: {e}")
+        await cls._set_state(db, cls.STATION_DETAIL_SWEEP_CURSOR, str((cursor + take) % len(ids)))
+        logger.info(f"✅ Station detail sweep: {refreshed}/{take} stations (telemetry refreshed)")
+        return {"refreshed": refreshed, "slice": take}
 
     # ---------- VEHICLES ----------
     @classmethod
@@ -352,6 +448,7 @@ class LegacyFleetSyncer:
                         continue
 
             logger.info(f"Full sync: page {page}, {new_ids} new, total {total_processed}")
+            await asyncio.sleep(0.15)
             if new_ids == 0 or not data.get("hasMore"):
                 break
             cursor = data.get("nextCursor")
@@ -376,7 +473,8 @@ class LegacyFleetSyncer:
                 logger.error(f"Error processing recent vehicle {v.get('id')}: {e}")
                 await db.rollback()
                 continue
-        logger.info(f"✅ Synced {len(vehicles)} recent vehicles")
+            logger.info(f"✅ Synced {len(vehicles)} recent vehicles")
+        await asyncio.sleep(0.05)
 
     # ---------- PUSH BATCH (was missing – caused AttributeError) ----------
     @classmethod
@@ -409,6 +507,11 @@ class LegacyFleetSyncer:
     # ---------- SINGLE VEHICLE PROCESSOR ----------
     @classmethod
     async def _process_single_vehicle(cls, v: Dict, db: AsyncSession):
+        async with DB_WRITE_LOCK:
+            return await cls._process_single_vehicle_unlocked(v, db)
+
+    @classmethod
+    async def _process_single_vehicle_unlocked(cls, v: Dict, db: AsyncSession):
         if v is None:
             return
         bike_id = v.get("id")
@@ -460,6 +563,7 @@ class LegacyFleetSyncer:
         # ---- Dock Status ----
         latest = v.get("vehicleLatestState") or {}
         is_docked = latest.get("isDocked")
+        bike.legacy_dock_status = v.get("dockStatus")
         if is_docked is True:
             bike.dock_status = "DOCKED"
         elif is_docked is False:
@@ -590,9 +694,7 @@ class LegacyFleetSyncer:
 
     @classmethod
     def _get_write_lock(cls):
-        if not hasattr(cls, "_rental_write_lock"):
-            cls._rental_write_lock = asyncio.Lock()
-        return cls._rental_write_lock
+        return DB_WRITE_LOCK
 
     @classmethod
     def _get_fetch_semaphore(cls):
@@ -774,7 +876,7 @@ class LegacyFleetSyncer:
         db_max = res.scalar()
         fallback = datetime.utcnow() - timedelta(days=getattr(settings, "RENTAL_BACKFILL_DAYS", 30))
         since = (db_max - timedelta(minutes=5)) if db_max else fallback
-        result = await cls._sync_rentals_window(db, since=since, max_pages=30, resume=False)
+        result = await cls._sync_rentals_window(db, since=since, max_pages=3, resume=False)
         if result.get("synced", 0) > 0 and broadcast_callback:
             await broadcast_callback("RENTALS_SYNCED", {
                 "source": "rentals_delta",
@@ -811,7 +913,7 @@ class LegacyFleetSyncer:
         for bike_id in bike_ids:
             try:
                 res = await cls.sync_vehicle_rentals(
-                    db, bike_id, max_pages=5, page_size=50, resume=True, broadcast_callback=None
+                    db, bike_id, max_pages=2, page_size=50, resume=True, broadcast_callback=None
                 )
                 total += res.get("synced", 0)
                 await asyncio.sleep(0.05)
@@ -913,19 +1015,20 @@ class LegacyFleetSyncer:
         cutoff = datetime.utcnow() - timedelta(days=days)
         total = 0
         while True:
-            res = await db.execute(
-                delete(FleetEvent).where(
-                    FleetEvent.id.in_(
-                        select(FleetEvent.id)
-                        .where(FleetEvent.source_timestamp < cutoff)
-                        .limit(5000)
+            async with cls._get_write_lock():
+                res = await db.execute(
+                    delete(FleetEvent).where(
+                        FleetEvent.id.in_(
+                            select(FleetEvent.id)
+                            .where(FleetEvent.source_timestamp < cutoff)
+                            .limit(1000)
+                        )
                     )
                 )
-            )
-            await db.commit()
+                await db.commit()
             n = res.rowcount or 0
             total += n
-            if n < 5000:
+            if n < 1000:
                 break
         if total:
             logger.info(f"🗑️ Pruned {total} fleet_events older than {days}d")
@@ -939,20 +1042,21 @@ class LegacyFleetSyncer:
         cutoff = datetime.utcnow() - timedelta(days=days)
         total = 0
         while True:
-            res = await db.execute(
-                delete(Rental).where(
-                    Rental.id.in_(
-                        select(Rental.id)
-                        .where(Rental.status != "ACTIVE")
-                        .where(func.coalesce(Rental.started_at, Rental.legacy_created_at) < cutoff)
-                        .limit(5000)
+            async with cls._get_write_lock():
+                res = await db.execute(
+                    delete(Rental).where(
+                        Rental.id.in_(
+                            select(Rental.id)
+                            .where(Rental.status != "ACTIVE")
+                            .where(func.coalesce(Rental.started_at, Rental.legacy_created_at) < cutoff)
+                            .limit(1000)
+                        )
                     )
                 )
-            )
-            await db.commit()
+                await db.commit()
             n = res.rowcount or 0
             total += n
-            if n < 5000:
+            if n < 1000:
                 break
         if total:
             logger.info(f"🗑️ Pruned {total} rentals older than {days}d")
@@ -963,14 +1067,20 @@ class LegacyFleetSyncer:
         """Reclaim free pages. Only effective once auto_vacuum=INCREMENTAL is
         enabled (see maintenance_vacuum.py). No-op otherwise."""
         try:
-            async with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
-                await conn.execute(text("PRAGMA incremental_vacuum"))
+            async with cls._get_write_lock():
+                async with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+                    await conn.execute(text("PRAGMA incremental_vacuum"))
         except Exception as e:
             logger.warning(f"incremental_vacuum skipped: {e}")
 
     # ---------- DAMAGE REPORTS ----------
     @classmethod
     async def sync_vehicle_damages(cls, db: AsyncSession, vehicle_id: int) -> Dict:
+        async with DB_WRITE_LOCK:
+            return await cls._sync_vehicle_damages_unlocked(db, vehicle_id)
+
+    @classmethod
+    async def _sync_vehicle_damages_unlocked(cls, db: AsyncSession, vehicle_id: int) -> Dict:
         url = f"{LegacyConfig.BASE}/damage-reports/vehicle/{vehicle_id}"
         resp = await request_with_auth_retry("GET", url)
         if resp.status_code != 200:
@@ -1139,6 +1249,9 @@ class LegacyFleetSyncer:
                     await db.execute(stmt)
                     await db.commit()
                 total += len(rows)
+                rental_gaps = cls._collect_rental_gaps(rows)
+            else:
+                rental_gaps = {}
 
             if not body.get("hasMore"):
                 break
@@ -1160,7 +1273,221 @@ class LegacyFleetSyncer:
         logger.info(f"✅ Event stream: {total} rows over {index + 1} page(s)")
         if total and broadcast_callback:
             await broadcast_callback("EVENTS_SYNCED", {"inserted": total, "timestamp": datetime.utcnow().isoformat()})
+        if rental_gaps:
+            await cls._backfill_missing_rentals(db, rental_gaps, broadcast_callback=broadcast_callback)
         return {"synced": total, "pages": index + 1}
+
+    # ---------- RENTAL GAP BACKFILL (targeted, bounded) ----------
+    RENTAL_BACKFILL_MAX_BIKES = 3
+    RENTAL_BACKFILL_COOLDOWN_SECONDS = 3600
+    RENTAL_BACKFILL_MAX_ATTEMPTS = 3
+    _rental_backfill_cooldown: Dict[int, datetime] = {}
+    _rental_backfill_attempts: Dict[int, int] = {}
+
+    @classmethod
+    def _collect_rental_gaps(cls, event_rows: List[dict]) -> Dict[int, set]:
+        """Rental ids referenced by just-ingested events, grouped by bike."""
+        refs: Dict[int, set] = {}
+        for row in event_rows:
+            try:
+                payload = json.loads(row.get("payload") or "{}")
+            except Exception:
+                continue
+            rid = payload.get("rentalId")
+            bike_id = payload.get("bikeId")
+            if rid is None or bike_id is None:
+                continue
+            try:
+                refs.setdefault(int(bike_id), set()).add(int(rid))
+            except (TypeError, ValueError):
+                continue
+        return refs
+
+    @classmethod
+    async def _backfill_missing_rentals(cls, db: AsyncSession, refs_by_bike: Dict[int, set], broadcast_callback=None):
+        """Some events reference rentals the rentals delta hasn't mirrored yet
+        (e.g. Rental 1594441 for GDQM85). Detect the missing ids and backfill
+        just those bikes — capped per cycle, cooled down per bike, and giving up
+        on rental ids that stay unreachable so the loop can never spin."""
+        if not refs_by_bike:
+            return
+        all_rids = {r for s in refs_by_bike.values() for r in s}
+        existing = set((await db.execute(
+            select(Rental.id).where(Rental.id.in_(list(all_rids)))
+        )).scalars().all())
+
+        missing_by_bike: Dict[int, set] = {}
+        for bike_id, rids in refs_by_bike.items():
+            miss = {r for r in rids if r not in existing
+                    and cls._rental_backfill_attempts.get(r, 0) < cls.RENTAL_BACKFILL_MAX_ATTEMPTS}
+            if miss:
+                missing_by_bike.setdefault(bike_id, set()).update(miss)
+        for rid in existing:
+            cls._rental_backfill_attempts.pop(rid, None)
+        if not missing_by_bike:
+            return
+
+        now = datetime.utcnow()
+        candidates = [
+            bike_id for bike_id in sorted(missing_by_bike)
+            if bike_id not in cls._rental_backfill_cooldown
+            or (now - cls._rental_backfill_cooldown[bike_id]).total_seconds() >= cls.RENTAL_BACKFILL_COOLDOWN_SECONDS
+        ][: cls.RENTAL_BACKFILL_MAX_BIKES]
+        if not candidates:
+            return
+
+        for bike_id in candidates:
+            cls._rental_backfill_cooldown[bike_id] = now
+            for rid in missing_by_bike[bike_id]:
+                cls._rental_backfill_attempts[rid] = cls._rental_backfill_attempts.get(rid, 0) + 1
+            try:
+                res = await cls.sync_vehicle_rentals(
+                    db, bike_id, max_pages=3, resume=False, broadcast_callback=broadcast_callback
+                )
+                logger.info(
+                    f"🔁 Rental gap backfill bike {bike_id}: {res.get('synced', 0)} rows "
+                    f"(missing {sorted(missing_by_bike[bike_id])})"
+                )
+            except Exception as e:
+                logger.warning(f"Rental gap backfill failed for bike {bike_id}: {e}")
+
+    # ---------- ON-DEMAND VEHICLE DETAIL (read-only legacy GET) ----------
+    @classmethod
+    async def fetch_vehicle_detail_and_apply(cls, db: AsyncSession, bike_id: int) -> Optional[dict]:
+        """GET /vehicles/{id} from legacy (read-only) and apply the freshest
+        position / telemetry / service state to the local bike row. This is the
+        same call the legacy map module makes for the bikes it plots. Returns
+        the legacy payload on HTTP 200, else None."""
+        url = f"{LegacyConfig.BASE}/vehicles/{bike_id}"
+        resp = await request_with_auth_retry("GET", url)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        bike_data = data.get("data") if isinstance(data, dict) and "data" in data else data
+        await cls._apply_vehicle_detail(db, bike_id, bike_data)
+        return bike_data
+
+    @classmethod
+    async def _apply_vehicle_detail(cls, db: AsyncSession, bike_id: int, bike_data: dict):
+        stmt = select(Bike).where(Bike.id == bike_id)
+        existing = (await db.execute(stmt)).scalar_one_or_none()
+        if not existing:
+            return
+        latest = bike_data.get("vehicleLatestState") or {}
+        iot_module = bike_data.get("iotModule") or {}
+
+        if iot_module.get("bleKey"):
+            existing.ble_key = iot_module.get("bleKey")
+        if iot_module.get("bleBroadcastName"):
+            existing.ble_broadcast_name = iot_module.get("bleBroadcastName")
+        if iot_module.get("firmwareId") is not None:
+            existing.firmware_id = iot_module.get("firmwareId")
+        iccid = iot_module.get("ICCID")
+        if iccid and str(iccid).upper() != "UNKNOWN":
+            existing.iccid = iccid
+        imei = iot_module.get("IMEI") or bike_data.get("iotIMEI")
+        if imei:
+            existing.iot_imei = imei
+
+        existing.customer_id = bike_data.get("customerId")
+        if bike_data.get("rentalState"):
+            existing.rental_state = bike_data.get("rentalState")
+        if bike_data.get("address"):
+            existing.address = bike_data.get("address")
+
+        if latest.get("portId"):
+            existing.port_id = normalize_port_id(latest.get("portId"))
+        if latest.get("iotBatteryPct") is not None:
+            existing.iot_battery_pct = latest.get("iotBatteryPct")
+        if latest.get("speed") is not None:
+            existing.speed_kmh = latest.get("speed")
+        if latest.get("isBatteryLocked") is not None:
+            existing.is_battery_locked = latest.get("isBatteryLocked")
+        if isinstance(latest.get("isLocked"), bool):
+            existing.lock_state = "LOCKED" if latest.get("isLocked") else "UNLOCKED"
+        if latest.get("batteryPct") is not None:
+            existing.battery_pct = latest.get("batteryPct")
+
+        raw_mileage = latest.get("totalMileage")
+        if raw_mileage is None:
+            raw_mileage = bike_data.get("odometer")
+        if raw_mileage is not None:
+            existing.odometer_km = round(float(raw_mileage) / 1000.0, 2)
+
+        latest_pos = latest.get("position") or {}
+        if latest_pos.get("lat") is not None and latest_pos.get("lon") is not None:
+            existing.last_lat = float(latest_pos["lat"])
+            existing.last_lng = float(latest_pos["lon"])
+        else:
+            pos = bike_data.get("position") or {}
+            coords = pos.get("coordinates") if isinstance(pos, dict) else None
+            if coords and len(coords) >= 2:
+                existing.last_lng = float(coords[0])
+                existing.last_lat = float(coords[1])
+
+        if bike_data.get("isOnline") is not None:
+            existing.is_online = bool(bike_data.get("isOnline"))
+
+        for attr, key in [
+            ("last_docked_at", "lastDocked"),
+            ("last_locked_at", "lastLockedAt"),
+            ("last_moved_at", "lastMovedAt"),
+        ]:
+            ts = latest.get(key)
+            if ts:
+                try:
+                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                    setattr(existing, attr, dt.replace(tzinfo=None))
+                except Exception:
+                    pass
+
+        await db.commit()
+
+    FLAG_EVENTS_SWEEP_PER_RUN = 25
+    FLAG_EVENTS_BACKFILL_DAYS = 14
+
+    @classmethod
+    async def sync_flag_events_sweep(cls, db: AsyncSession, per_run: int = None) -> Dict:
+        """Backfill per-bike event history for currently-flagged bikes, stalest
+        attribution first.
+
+        Why: the global event stream only looks back EVENT_STREAM_MAX_LOOKBACK_HOURS
+        (6h). Every time the app is offline longer than that, those events are
+        permanently dropped — including the SERVICE_STATE_UPDATED events that
+        attribute *who flagged a bike, when*. This sweep re-fetches each flagged
+        bike's event window via /vehicles/logs/paged?bikeId=... (read-only) so
+        flag attribution stays truthful. Also refreshes flagged-bike GPS from
+        the newest event position as a side effect."""
+        per_run = per_run or cls.FLAG_EVENTS_SWEEP_PER_RUN
+        days_back = cls.FLAG_EVENTS_BACKFILL_DAYS
+        bikes = (await db.execute(select(Bike))).scalars().all()
+        flagged = [
+            b for b in bikes
+            if (b.service_state_code or "").upper() in ("COLLECT", "SERVICE_ON_SITE", "INSPECT")
+            or (b.legacy_service_state_code or "").upper() in ("COLLECT", "SERVICE_ON_SITE", "INSPECT")
+        ]
+        if not flagged:
+            return {"refreshed": 0, "slice": 0}
+
+        ts_rows = (await db.execute(
+            select(FleetEvent.entity_id, func.max(FleetEvent.source_timestamp))
+            .where(FleetEvent.event_type == "SERVICE_STATE_UPDATED")
+            .group_by(FleetEvent.entity_id)
+        )).all()
+        ts_by_id = {eid: ts for eid, ts in ts_rows}
+
+        flagged.sort(key=lambda b: ts_by_id.get(str(b.id)) or ts_by_id.get(b.id) or datetime.min)
+        slice_bikes = flagged[:per_run]
+
+        refreshed = 0
+        for b in slice_bikes:
+            try:
+                await cls.sync_rental_history(db, b.id, days_back=days_back)
+                refreshed += 1
+            except Exception as e:
+                logger.warning(f"Flag events backfill failed for bike {b.id}: {e}")
+        logger.info(f"✅ Flag events backfill: {refreshed}/{len(slice_bikes)} flagged bikes (stalest first)")
+        return {"refreshed": refreshed, "slice": len(slice_bikes)}
 
     # ---------- RENTAL HISTORY ----------
     @classmethod
