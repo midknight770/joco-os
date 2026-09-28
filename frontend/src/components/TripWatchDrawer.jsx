@@ -1,6 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
+import { formatWhen, darkTile, gmapsLink } from '../utils/geo.js';
 
-import { parseUtc, formatWhen, gmapsLink } from '../utils/geo.js';
+import ExpandRowTable from './ExpandRowTable.jsx';
+
+const COLS = '96px 1fr 78px 128px 62px 82px';
 
 const OUTCOME_OPTIONS = [
   { value: '', label: '— call outcome —' },
@@ -8,154 +11,106 @@ const OUTCOME_OPTIONS = [
   { value: 'RETURNING', label: 'Returning soon' },
   { value: 'RECOVERED', label: 'Recovered' },
   { value: 'ALREADY_RETURNED', label: 'Already returned' },
-  { value: 'OTHER', label: 'Other (note below)' },
+  { value: 'OTHER', label: 'Other (note)' },
 ];
 
-function ageLabel(iso) {
-  const d = parseUtc(iso);
-  if (!d) return '—';
-  const mins = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
-  const days = Math.floor(mins / 1440);
-  const hrs = Math.floor((mins % 1440) / 60);
-  const m = mins % 60;
-  return `${days}d ${hrs}h ${m}m`;
+function MapPreview({ row, show, accent }) {
+  if (!show || row.coordinates?.lat == null) return null;
+  const tile = darkTile(row.coordinates.lat, row.coordinates.lng);
+  if (!tile) return null;
+  return (
+    <div style={{ position: 'relative', borderRadius: '10px', overflow: 'hidden', border: '1px solid var(--jo-border)', height: '148px', background: 'var(--jo-bg)' }}>
+      <img
+        src={tile.url}
+        alt={`Map around ${row.bike_name}`}
+        loading="lazy"
+        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', filter: 'saturate(0.85) brightness(0.92)' }}
+      />
+      <span style={{ position: 'absolute', left: `${(tile.px / tile.size) * 100}%`, top: `${(tile.py / tile.size) * 100}%`, transform: 'translate(-50%,-50%)', width: '11px', height: '11px', borderRadius: '50%', background: accent, border: '2px solid var(--jo-fg-strong)', boxShadow: '0 0 0 3px rgba(0,0,0,0.45)' }} />
+      <span style={{ position: 'absolute', right: '8px', bottom: '6px', fontSize: '9px', color: 'var(--jo-muted)', background: 'rgba(16,15,15,0.72)', borderRadius: '4px', padding: '1px 5px' }}>
+        dark · {tile.zoom} · {row.coordinates.lat.toFixed(5)}, {row.coordinates.lng.toFixed(5)}
+      </span>
+    </div>
+  );
 }
 
-function Row({ row, kind, onSelectBike, onAnnotate, copiedId, onCopy }) {
+function Detail({ row, kind, showPreviews, onAnnotate, onSelectBike }) {
   const [notes, setNotes] = useState(row.outcome_notes || '');
-  const isRecovery = kind === 'NEEDS_RECOVERY';
-  const accent = isRecovery ? '#d14d41' : '#4385be';
-  const lat = row.coordinates?.lat ?? null;
-  const lng = row.coordinates?.lng ?? null;
-  const maps = gmapsLink(lat, lng, row.address);
-
-  const annotate = (call_outcome) => {
-    onAnnotate(row.id, { call_outcome: call_outcome || null, outcome_notes: notes || null });
-  };
-
+  const accent = kind === 'NEEDS_RECOVERY' ? 'var(--jo-danger)' : 'var(--jo-info)';
   return (
-    <div style={{
-      borderRadius: '14px', backgroundColor: '#282726',
-      border: `1px solid ${accent}40`, padding: '12px 14px',
-      display: 'flex', flexDirection: 'column', gap: '8px',
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-        <span style={{ fontWeight: 650, color: '#FFFFFF', fontSize: '14px' }}>
-          {row.bike_name} <span style={{ color: '#6f6e69', fontWeight: '600', fontSize: '11px' }}>#{row.bike_id}</span>
-        </span>
-        <span style={{
-          padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: 650,
-          backgroundColor: isRecovery ? 'rgba(209, 77, 65,0.15)' : 'rgba(67, 133, 190,0.12)',
-          color: accent,
-        }}>
-          {row.age_label}
-        </span>
+    <>
+      <MapPreview row={row} show={showPreviews} accent={accent} />
+      <div style={{ display: 'flex', flexDirection: 'column' }}>
+        {[
+          ['Bike', `${row.bike_name} (#${row.bike_id})`],
+          ['Customer', row.customer_email || 'email unavailable'],
+          ['Trip age', row.age_label],
+          ['Started', row.started_at ? formatWhen(row.started_at) : '—'],
+          ['Bucket', kind === 'NEEDS_RECOVERY' ? 'NEED TO RECOVER' : 'OVER 6 HOURS (NO ACTION)'],
+          ['Service state', row.service_state_code || '—'],
+          ['Battery', `${row.battery_pct ?? '—'}%`],
+          ['IoT', row.is_online === false ? 'Offline' : 'Online'],
+          ['Location', row.address || '—'],
+          ['Coords', row.coordinates ? `${row.coordinates.lat?.toFixed(5)}, ${row.coordinates.lng?.toFixed(5)}` : '—'],
+        ].map(([k, v]) => (
+          <div className="jo-kv" key={k}>
+            <span className="jo-k">{k}</span>
+            <span className="jo-v">{v ?? '—'}</span>
+          </div>
+        ))}
       </div>
 
-      <div style={{ fontSize: '11px', color: '#9b9587' }}>
-        <strong style={{ color: '#cecdc3' }}>{row.customer_email || 'email unavailable'}</strong>
-        {' · '}state <strong style={{ color: '#cecdc3' }}>{row.service_state_code || '—'}</strong>
-        {' · '}🔋 <strong style={{ color: (row.battery_pct ?? 100) < 20 ? '#d14d41' : '#cecdc3' }}>{row.battery_pct ?? '—'}%</strong>
-        {row.call_outcome && (
-          <span style={{ color: '#da702c' }}> · {row.call_outcome.toLowerCase().replace('_', ' ')}{row.outcome_notes ? `: ${row.outcome_notes}` : ''}</span>
-        )}
-      </div>
-
-      <div style={{ fontSize: '11px', color: '#6f6e69' }}>
-        {row.address || (lat != null ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : 'location unknown')}
-      </div>
-
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <button
-          onClick={() => onCopy(row.bike_id, `${row.age_label} ${row.bike_name} - ${row.customer_email || 'unknown'}`)}
-          style={{
-            padding: '6px 10px', borderRadius: '8px', backgroundColor: '#343331',
-            border: '1px solid rgba(206, 205, 195,0.1)', color: '#FFFFFF',
-            fontSize: '10px', fontWeight: '700', cursor: 'pointer',
-          }}
-        >
-          {copiedId === row.bike_id ? '✔' : '📋'}
-        </button>
-        {maps && (
-          <a
-            href={maps}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              padding: '6px 10px', borderRadius: '8px', textAlign: 'center',
-              backgroundColor: 'rgba(237, 180, 73,0.1)', border: '1px solid rgba(237, 180, 73,0.3)',
-              color: '#edb449', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
-            }}
-          >
-            📍 Maps
-          </a>
-        )}
-        {onSelectBike && (
-          <button
-            onClick={() => onSelectBike(row.bike_id)}
-            style={{
-              padding: '6px 10px', borderRadius: '8px',
-              backgroundColor: 'rgba(67, 133, 190,0.12)', border: '1px solid rgba(67, 133, 190,0.3)',
-              color: '#4385be', fontSize: '10px', fontWeight: '700', cursor: 'pointer',
-            }}
-          >
-            🚲 Telemetry
-          </button>
-        )}
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
         <select
+          className="jo-select"
           value={row.call_outcome || ''}
-          onChange={(e) => annotate(e.target.value)}
-          style={{
-            flex: 1, minWidth: '150px', backgroundColor: '#343331', color: '#FFFFFF',
-            border: '1px solid rgba(206, 205, 195,0.1)', borderRadius: '8px',
-            padding: '6px 8px', fontSize: '10px', outline: 'none', cursor: 'pointer',
-          }}
+          onChange={(e) => onAnnotate(row.id, { call_outcome: e.target.value || null, outcome_notes: notes || null })}
+          style={{ minWidth: '170px' }}
         >
           {OUTCOME_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
         </select>
-      </div>
-
-      {(row.call_outcome === 'OTHER' || notes) && (
         <input
+          className="jo-input"
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          onBlur={() => annotate(row.call_outcome || 'OTHER')}
+          onBlur={() => onAnnotate(row.id, { call_outcome: row.call_outcome || 'OTHER', outcome_notes: notes || null })}
           placeholder="notes (saved locally)"
-          style={{
-            backgroundColor: '#343331', color: '#FFFFFF', border: '1px solid rgba(206, 205, 195,0.1)',
-            borderRadius: '8px', padding: '6px 8px', fontSize: '10px', outline: 'none',
-          }}
+          style={{ flex: 1, minWidth: '160px' }}
         />
-      )}
-    </div>
+        {row.coordinates && (
+          <a className="jo-btn jo-btn-ghost" style={{ fontSize: '10px', padding: '4px 9px', textDecoration: 'none' }} target="_blank" rel="noopener noreferrer" href={gmapsLink(row.coordinates.lat, row.coordinates.lng, row.address) || '#'}>
+            Maps
+          </a>
+        )}
+        {onSelectBike && (
+          <button className="jo-btn jo-btn-ghost" style={{ fontSize: '10px', padding: '4px 9px' }} onClick={() => onSelectBike(row.bike_id)}>
+            Open telemetry
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
-export default function TripWatchDrawer({
-  isOpen, onClose, tripWatch, onRegenerate, onAnnotate, onSelectBike,
-}) {
-  const [copiedId, setCopiedId] = useState(null);
+export default function TripWatchDrawer({ isOpen, onClose, tripWatch, onRegenerate, onAnnotate, onSelectBike }) {
+  const [expanded, setExpanded] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [showPreviews, setShowPreviews] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const report = tripWatch?.report || null;
   const recovery = tripWatch?.needs_recovery || [];
   const noAction = tripWatch?.no_action || [];
 
-  const whatsappText = useMemo(() => report?.whatsapp_text || '', [report]);
-  const hasAnnotations = useMemo(
-    () => [...recovery, ...noAction].some((r) => r.call_outcome),
-    [recovery, noAction]
-  );
-
   if (!isOpen) return null;
 
-  const copy = (id, text) => {
-    if (!text) return;
-    navigator.clipboard.writeText(text).then(() => {
-      setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 1500);
+  const copy = () => {
+    if (!report?.whatsapp_text) return;
+    navigator.clipboard.writeText(report.whatsapp_text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
     });
   };
 
@@ -165,139 +120,106 @@ export default function TripWatchDrawer({
     try { await onRegenerate(); } finally { setBusy(false); }
   };
 
+  const shared = {
+    columns: COLS,
+    expandedKey: expanded,
+    onToggle: setExpanded,
+  };
+
+  const cells = (kind) => (row) => {
+    const accent = kind === 'NEEDS_RECOVERY' ? 'var(--jo-danger-bright)' : 'var(--jo-info-bright)';
+    return (
+      <>
+        <span
+          className="jo-mono"
+          onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(row.bike_id); }}
+          style={{ color: 'var(--jo-fg-strong)', fontSize: '12px', textDecoration: 'underline dotted', textUnderlineOffset: '3px' }}
+        >
+          {row.bike_name}
+        </span>
+        <span style={{ fontSize: '11px', color: 'var(--jo-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {row.customer_email || '—'}
+        </span>
+        <span className="jo-mono" style={{ fontSize: '11px', color: accent }}>{row.age_label}</span>
+        <span style={{ justifySelf: 'start' }}>
+          <span className="jo-badge" style={{ color: 'var(--jo-muted)' }}>{row.service_state_code || '—'}</span>
+        </span>
+        <span className="jo-mono" style={{ fontSize: '11px', color: (row.battery_pct ?? 100) < 20 ? 'var(--jo-danger-bright)' : 'var(--jo-muted)' }}>
+          {row.battery_pct ?? '—'}%
+        </span>
+        <button className="jo-btn jo-btn-ghost" style={{ padding: '3px 8px', fontSize: '10px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(row.bike_id); }}>
+          Telemetry
+        </button>
+      </>
+    );
+  };
+
   return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 62, display: 'flex',
-      justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
-    }}>
-      <div style={{
-        width: '100%', maxWidth: '580px', backgroundColor: '#1c1b1a',
-        borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
-        display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-        boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
-      }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
-          <div style={{
-            display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start',
-            borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px',
-          }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '18px' }}>📋</span>
-                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
-                  Trip Watch — 6 Hour Report
-                </h2>
-              </div>
-              <p style={{ fontSize: '11px', color: '#9b9587', margin: '4px 0 0 0' }}>
-                {report
-                  ? <>Snapshot {formatWhen(report.generated_at)} ({report.trigger}) · {report.total_trips} trips over 6h · {report.needs_recovery} need recovery</>
-                  : 'No report generated yet'}
-              </p>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 62, display: 'flex', justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)' }}>
+      <div style={{ width: '100%', maxWidth: '860px', backgroundColor: 'var(--jo-bg)', borderLeft: '1px solid var(--jo-border)', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '15px' }}>📋</span>
+              <h2 className="jo-heading" style={{ fontSize: '15px', margin: 0 }}>Trip Watch — 6 hour report</h2>
             </div>
-            <button onClick={onClose} style={{
-              background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
-              color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer',
-            }}>✕</button>
+            <p style={{ fontSize: '11px', color: 'var(--jo-subtle)', margin: '4px 0 0 0' }}>
+              {report
+                ? <>Snapshot {formatWhen(report.generated_at)} ({report.trigger}) · {report.total_trips} trips over 6h · {report.needs_recovery} need recovery</>
+                : 'No report generated yet'}
+            </p>
           </div>
-
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button
-              onClick={regenerate}
-              disabled={busy}
-              style={{
-                flex: 1, minWidth: '140px', padding: '8px', borderRadius: '8px',
-                backgroundColor: 'rgba(67, 133, 190,0.12)', border: '1px solid rgba(67, 133, 190,0.3)',
-                color: '#4385be', fontSize: '11px', fontWeight: 650, cursor: busy ? 'wait' : 'pointer',
-              }}
-            >
-              {busy ? '⏳ Generating…' : '🔄 Regenerate now'}
-            </button>
-            <button
-              onClick={() => copy('wa', whatsappText)}
-              style={{
-                flex: 1, minWidth: '140px', padding: '8px', borderRadius: '8px',
-                backgroundColor: 'rgba(135, 154, 57,0.1)', border: '1px solid rgba(135, 154, 57,0.3)',
-                color: '#879a39', fontSize: '11px', fontWeight: 650, cursor: 'pointer',
-              }}
-            >
-              {copiedId === 'wa' ? '✔ Copied report' : '💬 Copy as WhatsApp'}
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--jo-muted)', cursor: 'pointer' }}>
+              <input type="checkbox" checked={showPreviews} onChange={(e) => setShowPreviews(e.target.checked)} />
+              Map previews
+            </label>
+            <button className="jo-btn jo-btn-ghost" onClick={onClose}>✕</button>
           </div>
-
-          {!report && (
-            <div style={{ textAlign: 'center', padding: '40px 20px', color: '#9b9587', fontSize: '12px' }}>
-              No Trip Watch snapshot yet — hit “Regenerate now”.
-            </div>
-          )}
-
-          {report && (
-            <>
-              <div>
-                <div style={{
-                  fontSize: '11px', fontWeight: 650, color: '#d14d41',
-                  textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px',
-                }}>
-                  Need to recover ({recovery.length})
-                </div>
-                {recovery.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '18px', color: '#9b9587', fontSize: '12px' }}>
-                    Nothing flagged for recovery.
-                  </div>
-                ) : recovery.map((row) => (
-                  <div key={row.id} style={{ marginBottom: '10px' }}>
-                    <Row
-                      row={row}
-                      kind="NEEDS_RECOVERY"
-                      onSelectBike={onSelectBike}
-                      onAnnotate={onAnnotate}
-                      copiedId={copiedId}
-                      onCopy={copy}
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <div>
-                <div style={{
-                  fontSize: '11px', fontWeight: 650, color: '#4385be',
-                  textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px', marginTop: '8px',
-                }}>
-                  Trip over 6 hours · no action required ({noAction.length})
-                </div>
-                {noAction.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '18px', color: '#9b9587', fontSize: '12px' }}>
-                    No long-running trips.
-                  </div>
-                ) : noAction.map((row) => (
-                  <div key={row.id} style={{ marginBottom: '10px' }}>
-                    <Row
-                      row={row}
-                      kind="NO_ACTION"
-                      onSelectBike={onSelectBike}
-                      onAnnotate={onAnnotate}
-                      copiedId={copiedId}
-                      onCopy={copy}
-                    />
-                  </div>
-                ))}
-              </div>
-
-              {hasAnnotations && (
-                <div style={{ fontSize: '10px', color: '#6f6e69', paddingBottom: '8px' }}>
-                  Call outcomes are stored locally only — the legacy API is never written.
-                </div>
-              )}
-            </>
-          )}
         </div>
 
-        <button onClick={onClose} style={{
-          width: '100%', marginTop: '16px', padding: '12px', borderRadius: '12px',
-          backgroundColor: '#edb449', color: '#000000', fontWeight: 650,
-          fontSize: '12px', border: 'none', cursor: 'pointer',
-        }}>
-          Close
-        </button>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          <button className="jo-btn jo-btn-primary" onClick={regenerate} disabled={busy} style={{ fontSize: '11px' }}>
+            {busy ? '⏳ Generating…' : 'Regenerate now'}
+          </button>
+          <button className="jo-btn jo-btn-ghost" onClick={copy} style={{ fontSize: '11px' }}>
+            {copied ? '✔ Copied report' : 'Copy as WhatsApp'}
+          </button>
+        </div>
+
+        {!report ? (
+          <div style={{ textAlign: 'center', padding: '40px', color: 'var(--jo-subtle)', fontSize: '12px' }}>
+            No Trip Watch snapshot yet — hit “Regenerate now”.
+          </div>
+        ) : (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: '10px', overflowY: 'auto' }}>
+            <div className="jo-label" style={{ color: 'var(--jo-danger-bright)' }}>Need to recover ({recovery.length})</div>
+            <ExpandRowTable
+              {...shared}
+              headers={['Bike', 'Customer', 'Age', 'State', 'Battery', '']}
+              rows={recovery}
+              rowKey={(r) => `r-${r.id}`}
+              emptyText="Nothing flagged for recovery."
+              renderCells={cells('NEEDS_RECOVERY')}
+              renderDetail={(row) => <Detail row={row} kind="NEEDS_RECOVERY" showPreviews={showPreviews} onAnnotate={onAnnotate} onSelectBike={onSelectBike} />}
+            />
+
+            <div className="jo-label" style={{ color: 'var(--jo-info-bright)', marginTop: '6px' }}>
+              Trip over 6 hours · no action required ({noAction.length})
+            </div>
+            <ExpandRowTable
+              {...shared}
+              headers={['Bike', 'Customer', 'Age', 'State', 'Battery', '']}
+              rows={noAction}
+              rowKey={(r) => `n-${r.id}`}
+              emptyText="No long-running trips."
+              renderCells={cells('NO_ACTION')}
+              renderDetail={(row) => <Detail row={row} kind="NO_ACTION" showPreviews={showPreviews} onAnnotate={onAnnotate} onSelectBike={onSelectBike} />}
+            />
+          </div>
+        )}
+
+        <button className="jo-btn" style={{ justifyContent: 'center' }} onClick={onClose}>Close</button>
       </div>
     </div>
   );

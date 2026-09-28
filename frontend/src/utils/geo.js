@@ -12,14 +12,29 @@ export function formatWhen(iso) {
   });
 }
 
-// Keyless street-map snapshot (Esri World Street Map), centered on the point.
-export function esriSnapshot(lat, lng) {
-  const d = 0.0016;
-  const bbox = `${lng - d},${lat - d},${lng + d},${lat + d}`;
-  return (
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/export' +
-    `?bbox=${bbox}&bboxSR=4326&imageSR=4326&size=480,210&format=jpg&f=image`
-  );
+// Keyless dark street tiles (Esri Dark Gray Canvas) — matches the app's dark
+// map language. Returns the tile URL covering the point plus the exact pixel
+// offset of the point inside it, so the marker lands precisely.
+// Esri's tile URL order is /tile/{z}/{y}/{x}.
+export function darkTile(lat, lng, zoom = 16) {
+  if (lat == null || lng == null) return null;
+  const z = zoom;
+  const n = 2 ** z;
+  const xf = ((lng + 180) / 360) * n;
+  const latRad = (lat * Math.PI) / 180;
+  const yf =
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+  const x = Math.floor(xf);
+  const y = Math.floor(yf);
+  return {
+    url:
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/' +
+      `World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`,
+    px: Math.round((xf - x) * 256),
+    py: Math.round((yf - y) * 256),
+    size: 256,
+    zoom: z,
+  };
 }
 
 export function gmapsLink(lat, lng, address) {

@@ -1,6 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Brain,
+  Clock,
+  TrendingUp,
+  TriangleAlert,
+  Film,
+} from 'lucide-react';
 
-import { formatWhen } from '../utils/geo.js';
+import { formatWhen, darkTile, gmapsLink } from '../utils/geo.js';
 
 const API_BASE = '/api/v1';
 
@@ -9,7 +16,7 @@ const STATE_COLORS = {
   IN_TRANSIT: '#4385be',
   FLAGGED_COLLECT: '#d14d41',
   FLAGGED_INSPECT: '#4385be',
-  FLAGGED_SERVICE_ON_SITE: '#FFB020',
+  FLAGGED_SERVICE_ON_SITE: '#da702c',
   ADMIN_DOCKED: '#8b7ec8',
   DOCKED_UNRENTABLE: '#b7b1a4',
   LOST_SUSPECT: '#d14d41',
@@ -20,53 +27,103 @@ const STATE_COLORS = {
 };
 
 const VIEWS = [
-  ['states', '🧠 States'],
-  ['sla', '⏱ SLA'],
-  ['forecast', '📈 Forecast'],
-  ['anomalies', '🚨 Anomalies'],
-  ['replay', '🎬 Replay'],
+  ['states', Brain, 'States'],
+  ['sla', Clock, 'SLA'],
+  ['forecast', TrendingUp, 'Forecast'],
+  ['anomalies', TriangleAlert, 'Anomalies'],
+  ['replay', Film, 'Replay'],
 ];
 
-function Tile({ label, value, color }) {
+const STATES_COLS = '104px 168px 62px 66px 62px 1fr 82px';
+const SLA_COLS = '104px 132px 66px 1fr 92px 82px';
+const FORECAST_COLS = '1fr 150px 78px 128px 66px 82px';
+const ANOM_COLS = '104px 160px 66px 1fr 82px';
+const REPLAY_COLS = '150px 176px 1fr 120px';
+
+function RowTable({ headers, columns, rows, rowKey, renderCells, selectedKey, onSelect, empty }) {
   return (
-    <div style={{
-      backgroundColor: '#1c1b1a', border: '1px solid rgba(206, 205, 195,0.06)',
-      borderRadius: '12px', padding: '10px 14px', minWidth: '110px', flex: 1,
-    }}>
-      <div style={{ fontSize: '9px', color: '#9b9587', fontWeight: 'bold', textTransform: 'uppercase' }}>{label}</div>
-      <div style={{ fontSize: '18px', fontWeight: 900, color: color || '#FFFFFF' }}>{value}</div>
+    <div className="jo-panel" style={{ overflowY: 'auto', overflowX: 'hidden' }}>
+      <div
+        className="jo-thead"
+        style={{ gridTemplateColumns: columns, padding: '9px 12px', background: 'var(--jo-surface-2)', position: 'sticky', top: 0, zIndex: 1 }}
+      >
+        {headers.map((h, i) => <span key={i}>{h}</span>)}
+      </div>
+      {rows.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: '36px 20px', color: 'var(--jo-subtle)', fontSize: '12px' }}>{empty}</div>
+      ) : rows.map((row) => {
+        const key = rowKey(row);
+        return (
+          <div
+            key={key}
+            className="jo-row"
+            data-selected={selectedKey === key}
+            onClick={() => onSelect(selectedKey === key ? null : row)}
+            style={{
+              gridTemplateColumns: columns,
+              border: 'none',
+              borderTop: '1px solid var(--jo-border)',
+              borderRadius: 0,
+              background: 'transparent',
+              cursor: 'pointer',
+            }}
+          >
+            {renderCells(row)}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function Chip({ active, onClick, color, label, count }) {
+function Meter({ pct, color, label, value }) {
   return (
-    <button
-      onClick={onClick}
-      style={{
-        display: 'flex', alignItems: 'center', gap: '6px',
-        padding: '5px 10px', borderRadius: '999px', cursor: 'pointer',
-        border: `1px solid ${active ? (color || '#edb449') : 'rgba(206, 205, 195,0.12)'}`,
-        backgroundColor: active ? 'rgba(206, 205, 195,0.06)' : 'transparent',
-        color: active ? '#FFFFFF' : '#9b9587', fontSize: '11px', fontWeight: 700,
-      }}
-    >
-      {color && <span style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />}
-      {label}
-      {count != null && <span style={{ color: '#6f6e69' }}>{count}</span>}
-    </button>
+    <div style={{ marginBottom: '2px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px' }}>
+        <span className="jo-k">{label}</span>
+        <span className="jo-v">{value}</span>
+      </div>
+      <div className="jo-meter">
+        <i style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: color }} />
+      </div>
+    </div>
   );
 }
 
-function Bars({ values, color, max }) {
+function KVList({ rows }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column' }}>
+      {rows.map(([k, v]) => (
+        <div className="jo-kv" key={k}>
+          <span className="jo-k">{k}</span>
+          <span className="jo-v">{v ?? '—'}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function InspectorMap({ lat, lng, accent, show, label }) {
+  if (!show || lat == null) return null;
+  const tile = darkTile(lat, lng);
+  if (!tile) return null;
+  return (
+    <div style={{ position: 'relative', borderRadius: '10px', overflow: 'hidden', border: '1px solid var(--jo-border)', height: '170px', background: 'var(--jo-bg)' }}>
+      <img src={tile.url} alt="map" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', filter: 'saturate(0.85) brightness(0.92)' }} />
+      <span style={{ position: 'absolute', left: `${(tile.px / tile.size) * 100}%`, top: `${(tile.py / tile.size) * 100}%`, transform: 'translate(-50%,-50%)', width: '11px', height: '11px', borderRadius: '50%', background: accent, border: '2px solid var(--jo-fg-strong)', boxShadow: '0 0 0 3px rgba(0,0,0,0.45)' }} />
+      <span style={{ position: 'absolute', right: '8px', bottom: '6px', fontSize: '9px', color: 'var(--jo-muted)', background: 'rgba(16,15,15,0.72)', borderRadius: '4px', padding: '1px 5px' }}>
+        {label || 'dark'} · {tile.zoom} · {lat.toFixed(5)}, {lng.toFixed(5)}
+      </span>
+    </div>
+  );
+}
+
+function BarRow({ values, max, color }) {
   const m = max || Math.max(1, ...values);
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '2px', height: '28px' }}>
+    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '3px', height: '46px' }}>
       {values.map((v, i) => (
-        <div key={i} style={{
-          width: '8px', height: `${Math.max(2, (v / m) * 26)}px`,
-          background: color, borderRadius: '2px', opacity: 0.85,
-        }} title={String(v)} />
+        <span key={i} title={String(v)} style={{ width: '10px', height: `${Math.max(2, (v / m) * 44)}px`, background: color, borderRadius: '2px', opacity: 0.85 }} />
       ))}
     </div>
   );
@@ -81,16 +138,19 @@ export default function OpsIntel({ onSelectBike }) {
   const [stateFilter, setStateFilter] = useState('ALL');
   const [anomaliesOnly, setAnomaliesOnly] = useState(false);
   const [search, setSearch] = useState('');
-  const [expanded, setExpanded] = useState(null);
-  const [expandedInsight, setExpandedInsight] = useState(null);
   const [breachedOnly, setBreachedOnly] = useState(false);
   const [alertsOnly, setAlertsOnly] = useState(true);
+  const [selected, setSelected] = useState(null);
+  const [showPreviews, setShowPreviews] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [replayType, setReplayType] = useState('bike');
   const [replayId, setReplayId] = useState('');
   const [replayHours, setReplayHours] = useState(24);
   const [replay, setReplay] = useState(null);
+  const [replayEvent, setReplayEvent] = useState(null);
   const [replaying, setReplaying] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => { setSelected(null); }, [view]);
 
   useEffect(() => {
     if (view !== 'states') return;
@@ -98,48 +158,33 @@ export default function OpsIntel({ onSelectBike }) {
     if (stateFilter !== 'ALL') params.set('state', stateFilter);
     if (anomaliesOnly) params.set('anomalies_only', 'true');
     if (search.trim()) params.set('search', search.trim());
-    params.set('limit', '200');
-    fetch(`${API_BASE}/insights/bikes?` + params.toString())
-      .then((r) => (r.ok ? r.json() : null)).then(setBikes).catch(() => {});
+    params.set('limit', '300');
+    fetch(`${API_BASE}/insights/bikes?` + params.toString()).then((r) => (r.ok ? r.json() : null)).then(setBikes).catch(() => {});
   }, [view, stateFilter, anomaliesOnly, search]);
 
   useEffect(() => {
     if (view !== 'sla') return;
-    fetch(`${API_BASE}/insights/sla?breached_only=${breachedOnly}&limit=200`)
-      .then((r) => (r.ok ? r.json() : null)).then(setSla).catch(() => {});
+    fetch(`${API_BASE}/insights/sla?breached_only=${breachedOnly}&limit=300`).then((r) => (r.ok ? r.json() : null)).then(setSla).catch(() => {});
   }, [view, breachedOnly]);
 
   useEffect(() => {
     if (view !== 'forecast') return;
-    fetch(`${API_BASE}/insights/stations/forecast?alerts_only=${alertsOnly}`)
-      .then((r) => (r.ok ? r.json() : null)).then(setForecast).catch(() => {});
+    fetch(`${API_BASE}/insights/stations/forecast?alerts_only=${alertsOnly}`).then((r) => (r.ok ? r.json() : null)).then(setForecast).catch(() => {});
   }, [view, alertsOnly]);
 
   useEffect(() => {
     if (view !== 'anomalies') return;
-    fetch(`${API_BASE}/insights/fleet`)
-      .then((r) => (r.ok ? r.json() : null)).then(setFleet).catch(() => {});
+    fetch(`${API_BASE}/insights/fleet`).then((r) => (r.ok ? r.json() : null)).then(setFleet).catch(() => {});
   }, [view]);
 
-  const loadInsight = async (bikeId) => {
-    if (expandedInsight === bikeId) { setExpandedInsight(null); return; }
-    setExpandedInsight(bikeId);
-    const r = await fetch(`${API_BASE}/insights/bikes/${bikeId}`);
-    if (r.ok) {
-      const d = await r.json();
-      setBikes((prev) => {
-        if (!prev) return prev;
-        return { ...prev, items: prev.items.map((i) => (i.bike_id === bikeId ? { ...i, evidence: d.evidence } : i)) };
-      });
-    }
-  };
+  const total = bikes?.total || fleet?.total || 0;
 
   const runReplay = async () => {
     if (!replayId.trim()) return;
     setReplaying(true);
     try {
       const r = await fetch(`${API_BASE}/replay?entity_type=${replayType}&entity_id=${replayId.trim()}&hours=${replayHours}&limit=400`);
-      if (r.ok) setReplay(await r.json());
+      if (r.ok) { setReplay(await r.json()); setReplayEvent(null); }
     } finally {
       setReplaying(false);
     }
@@ -149,342 +194,440 @@ export default function OpsIntel({ onSelectBike }) {
     setRefreshing(true);
     try {
       await fetch(`${API_BASE}/insights/refresh?forecasts=true`, { method: 'POST' });
-      setView((v) => (v === 'states' ? 'sla' : 'states')); // force refetch
-      setTimeout(() => setView((v) => (v === 'states' ? 'sla' : 'states')), 50);
+      const r = await fetch(`${API_BASE}/insights/fleet`);
+      if (r.ok) setFleet(await r.json());
+      if (view === 'states') {
+        const p = new URLSearchParams({ limit: '300' });
+        if (stateFilter !== 'ALL') p.set('state', stateFilter);
+        const rb = await fetch(`${API_BASE}/insights/bikes?` + p.toString());
+        if (rb.ok) setBikes(await rb.json());
+      }
     } finally {
       setRefreshing(false);
     }
   };
 
-  const distribution = bikes?.distribution || fleet?.distribution || {};
+  const segments = useMemo(
+    () => Object.entries(bikes?.distribution || fleet?.distribution || {}).sort((a, b) => b[1] - a[1]),
+    [bikes, fleet]
+  );
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '18px 24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-        <h2 style={{ fontSize: '16px', fontWeight: 'bold', margin: 0, color: '#edb449' }}>🧠 Ops Intel</h2>
-        <div style={{ display: 'flex', gap: '4px', backgroundColor: '#1c1b1a', borderRadius: '12px', padding: '3px' }}>
-          {VIEWS.map(([key, label]) => (
-            <button
-              key={key}
-              onClick={() => setView(key)}
-              style={{
-                padding: '6px 12px', borderRadius: '9px', border: 'none', cursor: 'pointer',
-                fontSize: '11px', fontWeight: 700,
-                backgroundColor: view === key ? '#edb449' : 'transparent',
-                color: view === key ? '#000000' : '#9b9587',
-              }}
-            >
-              {label}
-            </button>
-          ))}
+    <div className="jo-split">
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* header */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '14px 20px 10px', flexWrap: 'wrap' }}>
+          <span className="jo-heading" style={{ fontSize: '15px' }}>Ops Intel</span>
+          <div style={{ display: 'flex', gap: '2px', background: 'var(--jo-surface)', border: '1px solid var(--jo-border)', borderRadius: 'var(--jo-radius)', padding: '3px' }}>
+            {VIEWS.map(([key, Icon, label]) => (
+              <button
+                key={key}
+                onClick={() => setView(key)}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: '6px',
+                  padding: '5px 11px', borderRadius: '7px', border: 'none', cursor: 'pointer',
+                  fontFamily: 'inherit', fontSize: '11.5px', fontWeight: 600,
+                  background: view === key ? 'var(--jo-primary)' : 'transparent',
+                  color: view === key ? 'var(--jo-primary-fg)' : 'var(--jo-subtle)',
+                }}
+              >
+                <Icon size={13} strokeWidth={1.75} />
+                {label}
+              </button>
+            ))}
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--jo-muted)', cursor: 'pointer', marginLeft: 'auto' }}>
+            <input type="checkbox" checked={showPreviews} onChange={(e) => setShowPreviews(e.target.checked)} />
+            Map previews
+          </label>
+          <button className="jo-btn jo-btn-ghost" onClick={refreshAll} disabled={refreshing} style={{ fontSize: '11px' }}>
+            {refreshing ? 'Recomputing…' : 'Recompute intel'}
+          </button>
         </div>
-        <button
-          onClick={refreshAll}
-          disabled={refreshing}
-          style={{
-            marginLeft: 'auto', padding: '7px 14px', borderRadius: '10px',
-            backgroundColor: 'rgba(237, 180, 73,0.12)', border: '1px solid #edb449',
-            color: '#edb449', fontSize: '11px', fontWeight: 800,
-            cursor: refreshing ? 'wait' : 'pointer',
-          }}
-        >
-          {refreshing ? '⏳ Recomputing…' : '🔄 Recompute intel'}
-        </button>
+
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 20px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {/* ---------------- STATES ---------------- */}
+          {view === 'states' && (
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                <div className="jo-stack-bar">
+                  {segments.map(([s, n]) => (
+                    <span
+                      key={s}
+                      title={`${s} · ${n}`}
+                      onClick={() => setStateFilter(stateFilter === s ? 'ALL' : s)}
+                      style={{ width: `${(n / (total || 1)) * 100}%`, background: STATE_COLORS[s] || '#6f6e69' }}
+                    />
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button className="jo-chip" data-active={stateFilter === 'ALL'} onClick={() => setStateFilter('ALL')}>
+                    All <span style={{ color: 'var(--jo-faint)' }}>{total}</span>
+                  </button>
+                  {segments.map(([s, n]) => (
+                    <button key={s} className="jo-chip" data-active={stateFilter === s} onClick={() => setStateFilter(stateFilter === s ? 'ALL' : s)}>
+                      <span style={{ width: 7, height: 7, borderRadius: '50%', background: STATE_COLORS[s] || '#6f6e69' }} />
+                      {s} <span style={{ color: 'var(--jo-faint)' }}>{n}</span>
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input className="jo-input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="🔎 Bike code" style={{ minWidth: '180px' }} />
+                  <button className="jo-chip" data-active={anomaliesOnly} onClick={() => setAnomaliesOnly((v) => !v)}>Anomalies only</button>
+                  <span style={{ fontSize: '11px', color: 'var(--jo-faint)' }}>
+                    {bikes ? `${bikes.items.length} shown · ${bikes.changed_since_last || 0} state changes since last pass` : 'loading…'}
+                  </span>
+                </div>
+              </div>
+
+              <RowTable
+                headers={['Bike', 'Believed state', 'Conf', 'Health', 'Battery', 'Anomalies', '']}
+                columns={STATES_COLS}
+                rows={bikes?.items || []}
+                rowKey={(b) => b.bike_id}
+                selectedKey={selected?.bike_id}
+                onSelect={setSelected}
+                empty="No bikes match."
+                renderCells={(b) => {
+                  const color = STATE_COLORS[b.believed_state] || 'var(--jo-muted)';
+                  return (
+                    <>
+                      <span className="jo-mono" style={{ color: 'var(--jo-fg-strong)', fontSize: '12px' }}>{b.bike_name}</span>
+                      <span style={{ justifySelf: 'start' }}>
+                        <span className="jo-badge" style={{ color, background: 'var(--jo-surface-2)' }}>{b.believed_state}</span>
+                      </span>
+                      <span className="jo-mono" style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{Math.round((b.confidence || 0) * 100)}%</span>
+                      <span className="jo-mono" style={{ fontSize: '11px', color: b.health_score < 60 ? 'var(--jo-danger-bright)' : 'var(--jo-muted)' }}>{b.health_score}</span>
+                      <span className="jo-mono" style={{ fontSize: '11px', color: (b.battery_pct ?? 100) < 20 ? 'var(--jo-danger-bright)' : 'var(--jo-muted)' }}>{b.battery_pct ?? '—'}%</span>
+                      <span style={{ fontSize: '10px', color: 'var(--jo-warning)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {(b.anomalies || []).join(' · ') || '—'}
+                      </span>
+                      <button className="jo-btn jo-btn-ghost" style={{ padding: '3px 8px', fontSize: '10px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(b.bike_id); }}>
+                        Telemetry
+                      </button>
+                    </>
+                  );
+                }}
+              />
+            </>
+          )}
+
+          {/* ---------------- SLA ---------------- */}
+          {view === 'sla' && (
+            <>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button className="jo-chip" data-active={breachedOnly} onClick={() => setBreachedOnly((v) => !v)}>Breached only</button>
+                <span style={{ fontSize: '11px', color: 'var(--jo-faint)' }}>
+                  SLA: Collect 24h · Service On Site 48h · Inspect 72h · Admin Dock 96h
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {[
+                  ['Open flags', sla?.summary?.open, 'var(--jo-fg-strong)'],
+                  ['Breached', sla?.summary?.breached, 'var(--jo-warning)'],
+                  ['Critical (2×)', sla?.summary?.critical, 'var(--jo-danger-bright)'],
+                  ['Untouched', sla?.summary?.untouched, 'var(--jo-muted)'],
+                ].map(([l, v, c]) => (
+                  <div key={l} className="jo-card" style={{ flex: 1, minWidth: '128px' }}>
+                    <div className="jo-label">{l}</div>
+                    <div className="jo-value" style={{ fontSize: '17px', color: c }}>{v ?? '—'}</div>
+                  </div>
+                ))}
+              </div>
+              <RowTable
+                headers={['Bike', 'Flag', 'Age', 'SLA', 'Status', '']}
+                columns={SLA_COLS}
+                rows={sla?.items || []}
+                rowKey={(r) => r.bike_id}
+                selectedKey={selected?.bike_id}
+                onSelect={setSelected}
+                empty="No open flags."
+                renderCells={(r) => {
+                  const pct = Math.min(100, Math.round(((r.age_minutes || 0) / (r.sla_minutes || 1)) * 100));
+                  const color = r.critical ? 'var(--jo-danger)' : r.breached ? 'var(--jo-warning)' : 'var(--jo-success)';
+                  return (
+                    <>
+                      <span className="jo-mono" style={{ color: 'var(--jo-fg-strong)', fontSize: '12px' }}>{r.bike_name}</span>
+                      <span style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{r.flag_type}</span>
+                      <span className="jo-mono" style={{ fontSize: '11px', color }}>{r.age_hours}h</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span className="jo-bar" style={{ flex: 1, margin: 0 }}><i style={{ width: `${pct}%`, background: color }} /></span>
+                        <span className="jo-mono" style={{ fontSize: '10px', color: 'var(--jo-faint)', width: '46px' }}>{r.sla_minutes / 60}h</span>
+                      </span>
+                      <span style={{ fontSize: '10px', color: r.breached ? 'var(--jo-warning)' : 'var(--jo-faint)' }}>
+                        {r.critical ? 'CRITICAL' : r.breached ? 'BREACHED' : 'on track'} · {r.action_count} acts
+                      </span>
+                      <button className="jo-btn jo-btn-ghost" style={{ padding: '3px 8px', fontSize: '10px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(r.bike_id); }}>
+                        Telemetry
+                      </button>
+                    </>
+                  );
+                }}
+              />
+            </>
+          )}
+
+          {/* ---------------- FORECAST ---------------- */}
+          {view === 'forecast' && (
+            <>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button className="jo-chip" data-active={alertsOnly} onClick={() => setAlertsOnly((v) => !v)}>Alerts only</button>
+                <span style={{ fontSize: '11px', color: 'var(--jo-faint)' }}>
+                  Projection = next {forecast?.summary?.horizon_hours ?? 12}h from hour-of-week rental history (28d)
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {[
+                  ['Stations', forecast?.summary?.stations, 'var(--jo-fg-strong)'],
+                  ['Stockout alerts', forecast?.summary?.stockout_alerts, 'var(--jo-danger-bright)'],
+                  ['Overcapacity', forecast?.summary?.overcapacity_alerts, 'var(--jo-warning)'],
+                ].map(([l, v, c]) => (
+                  <div key={l} className="jo-card" style={{ flex: 1, minWidth: '128px' }}>
+                    <div className="jo-label">{l}</div>
+                    <div className="jo-value" style={{ fontSize: '17px', color: c }}>{v ?? '—'}</div>
+                  </div>
+                ))}
+              </div>
+              <RowTable
+                headers={['Station', 'Occupancy', 'Rentable', 'Stockout', 'Conf', '']}
+                columns={FORECAST_COLS}
+                rows={forecast?.items || []}
+                rowKey={(s) => s.station_id}
+                selectedKey={selected?.station_id}
+                onSelect={setSelected}
+                empty="No stations."
+                renderCells={(s) => (
+                  <>
+                    <span style={{ fontSize: '12px', color: 'var(--jo-fg-strong)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span className="jo-bar" style={{ flex: 1, margin: 0 }}>
+                        <i style={{ width: `${s.total_docks ? (s.occupied_now / s.total_docks) * 100 : 0}%`, background: s.stockout_at ? 'var(--jo-danger)' : 'var(--jo-primary)' }} />
+                      </span>
+                      <span className="jo-mono" style={{ fontSize: '10px', color: 'var(--jo-subtle)', width: '42px' }}>{s.occupied_now}/{s.total_docks}</span>
+                    </span>
+                    <span className="jo-mono" style={{ fontSize: '11px', color: s.rentable_now <= 2 ? 'var(--jo-danger-bright)' : 'var(--jo-muted)' }}>{s.rentable_now}</span>
+                    <span style={{ fontSize: '10.5px', color: s.stockout_at ? 'var(--jo-danger-bright)' : 'var(--jo-faint)' }}>
+                      {s.stockout_at ? formatWhen(s.stockout_at) : s.already_low ? 'already low' : '—'}
+                    </span>
+                    <span className="jo-mono" style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{Math.round((s.confidence || 0) * 100)}%</span>
+                    <span style={{ fontSize: '10px', color: 'var(--jo-faint)', justifySelf: 'end' }}>{s.history_rentals} fl</span>
+                  </>
+                )}
+              />
+            </>
+          )}
+
+          {/* ---------------- ANOMALIES ---------------- */}
+          {view === 'anomalies' && (
+            <>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {[
+                  ['Stream health', fleet?.stream_health?.status, fleet?.stream_health?.status === 'OK' ? 'var(--jo-success-bright)' : 'var(--jo-danger-bright)'],
+                  ['Events 24h', fleet?.stream_health?.last_24h_events, 'var(--jo-fg-strong)'],
+                  ['Daily baseline', fleet?.stream_health?.daily_baseline, 'var(--jo-muted)'],
+                  ['Ratio', fleet?.stream_health?.ratio, 'var(--jo-info-bright)'],
+                ].map(([l, v, c]) => (
+                  <div key={l} className="jo-card" style={{ flex: 1, minWidth: '128px' }}>
+                    <div className="jo-label">{l}</div>
+                    <div className="jo-value" style={{ fontSize: '16px', color: c }}>{v ?? '—'}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {Object.entries(fleet?.anomaly_counts || {}).map(([a, n]) => (
+                  <span key={a} className="jo-badge" style={{ color: 'var(--jo-warning)' }}>{a} · {n}</span>
+                ))}
+              </div>
+              <RowTable
+                headers={['Bike', 'Believed state', 'Health', 'Anomalies', '']}
+                columns={ANOM_COLS}
+                rows={fleet?.top_anomalies || []}
+                rowKey={(b) => b.bike_id}
+                selectedKey={selected?.bike_id}
+                onSelect={setSelected}
+                empty="No anomalies."
+                renderCells={(b) => (
+                  <>
+                    <span className="jo-mono" style={{ color: 'var(--jo-fg-strong)', fontSize: '12px' }}>{b.bike_name}</span>
+                    <span style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{b.believed_state}</span>
+                    <span className="jo-mono" style={{ fontSize: '11px', color: b.health_score < 60 ? 'var(--jo-danger-bright)' : 'var(--jo-warning)' }}>{b.health_score}</span>
+                    <span style={{ fontSize: '10px', color: 'var(--jo-warning)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{(b.anomalies || []).join(' · ')}</span>
+                    <button className="jo-btn jo-btn-ghost" style={{ padding: '3px 8px', fontSize: '10px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(b.bike_id); }}>
+                      Telemetry
+                    </button>
+                  </>
+                )}
+              />
+            </>
+          )}
+
+          {/* ---------------- REPLAY ---------------- */}
+          {view === 'replay' && (
+            <>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '2px', background: 'var(--jo-surface)', border: '1px solid var(--jo-border)', borderRadius: 'var(--jo-radius)', padding: '3px' }}>
+                  {[['bike', 'Bike'], ['station', 'Station']].map(([k, l]) => (
+                    <button key={k} onClick={() => setReplayType(k)} style={{
+                      padding: '5px 10px', borderRadius: '7px', border: 'none', cursor: 'pointer',
+                      fontFamily: 'inherit', fontSize: '11.5px', fontWeight: 600,
+                      background: replayType === k ? 'var(--jo-primary)' : 'transparent',
+                      color: replayType === k ? 'var(--jo-primary-fg)' : 'var(--jo-subtle)',
+                    }}>{l}</button>
+                  ))}
+                </div>
+                <input className="jo-input" value={replayId} onChange={(e) => setReplayId(e.target.value)} placeholder={replayType === 'bike' ? 'Bike ID (e.g. 3224)' : 'Station ID (e.g. 958)'} style={{ minWidth: '190px' }} />
+                <select className="jo-select" value={replayHours} onChange={(e) => setReplayHours(Number(e.target.value))}>
+                  <option value={6}>last 6h</option>
+                  <option value={24}>last 24h</option>
+                  <option value={72}>last 3d</option>
+                  <option value={168}>last 7d</option>
+                  <option value={336}>last 14d</option>
+                </select>
+                <button className="jo-btn jo-btn-primary" onClick={runReplay} disabled={replaying} style={{ fontSize: '11px' }}>
+                  {replaying ? 'Loading…' : 'Load replay'}
+                </button>
+                {replay && <span style={{ fontSize: '11px', color: 'var(--jo-subtle)' }}>{replay.events} events · {replay.positions} with GPS</span>}
+              </div>
+              {replay ? (
+                <RowTable
+                  headers={['Time', 'Event', 'Message', 'GPS']}
+                  columns={REPLAY_COLS}
+                  rows={replay.timeline}
+                  rowKey={(e) => e.id}
+                  selectedKey={replayEvent?.id}
+                  onSelect={setReplayEvent}
+                  empty="No events in this window."
+                  renderCells={(e) => (
+                    <>
+                      <span className="jo-mono" style={{ fontSize: '10px', color: 'var(--jo-subtle)' }}>{formatWhen(e.timestamp)}</span>
+                      <span className="jo-mono" style={{ fontSize: '10px', color: 'var(--jo-info-bright)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.event_type}</span>
+                      <span style={{ fontSize: '11px', color: 'var(--jo-fg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.message}</span>
+                      <span className="jo-mono" style={{ fontSize: '10px', color: e.lat != null ? 'var(--jo-primary)' : 'var(--jo-faint)' }}>
+                        {e.lat != null ? `${e.lat.toFixed(4)}, ${e.lng.toFixed(4)}` : '—'}
+                      </span>
+                    </>
+                  )}
+                />
+              ) : (
+                <div style={{ textAlign: 'center', padding: '40px', color: 'var(--jo-subtle)', fontSize: '12px' }}>
+                  Pick a bike or station and load a replay — a scrub-style timeline over the event history.
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
-      {/* ---------------- F1 STATES ---------------- */}
-      {view === 'states' && (
-        <>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <Chip label="All" active={stateFilter === 'ALL'} onClick={() => setStateFilter('ALL')} count={bikes?.total} />
-            {Object.entries(distribution).sort((a, b) => b[1] - a[1]).map(([s, n]) => (
-              <Chip key={s} label={s} count={n} color={STATE_COLORS[s]} active={stateFilter === s} onClick={() => setStateFilter(s)} />
-            ))}
+      {/* ---------------- INSPECTOR ---------------- */}
+      <aside className="jo-inspector-pane">
+        {!selected ? (
+          <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--jo-faint)', fontSize: '11.5px', maxWidth: '220px' }}>
+            Select a row to inspect its telemetry, evidence and location.
           </div>
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="🔎 Bike code"
-              style={{
-                background: '#1c1b1a', border: '1px solid rgba(206, 205, 195,0.1)', borderRadius: '10px',
-                padding: '8px 12px', color: '#FFF', fontSize: '12px', outline: 'none', minWidth: '180px',
-              }}
-            />
-            <Chip label="Anomalies only" active={anomaliesOnly} onClick={() => setAnomaliesOnly((v) => !v)} />
-            <span style={{ fontSize: '11px', color: '#9b9587' }}>
-              {bikes ? `${bikes.items.length} shown · ${bikes.changed_since_last || 0} state changes since last pass` : 'loading…'}
-            </span>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {(bikes?.items || []).map((b) => {
-              const color = STATE_COLORS[b.believed_state] || '#b7b1a4';
-              const open = expandedInsight === b.bike_id;
+        ) : view === 'states' || view === 'anomalies' ? (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span className="jo-mono" style={{ fontSize: '14px', color: 'var(--jo-fg-strong)' }}>{selected.bike_name}</span>
+              <span className="jo-badge" style={{ color: STATE_COLORS[selected.believed_state] || 'var(--jo-muted)' }}>{selected.believed_state}</span>
+            </div>
+            <Meter label="Confidence" value={`${Math.round((selected.confidence || 0) * 100)}%`} pct={(selected.confidence || 0) * 100} color="var(--jo-primary)" />
+            <Meter label="Health" value={selected.health_score} pct={selected.health_score} color={selected.health_score < 60 ? 'var(--jo-danger)' : 'var(--jo-success)'} />
+            <InspectorMap lat={selected.coordinates?.lat} lng={selected.coordinates?.lng} accent={STATE_COLORS[selected.believed_state] || 'var(--jo-danger)'} show={showPreviews} label={selected.believed_state} />
+            <div className="jo-label">Why — evidence</div>
+            {(() => {
+              const ev = Object.fromEntries((selected.evidence || []).map((e) => [e.signal, e]));
+              const age = (h) => (h == null ? '—' : `${h}h`);
               return (
-                <div key={b.bike_id} style={{
-                  backgroundColor: '#1c1b1a', border: `1px solid ${color}44`,
-                  borderRadius: '12px', padding: '10px 12px',
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 900, color: '#FFF', fontSize: '13px' }}>{b.bike_name}</span>
-                    <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: 800, backgroundColor: `${color}22`, color }}>{b.believed_state}</span>
-                    <span style={{ fontSize: '10px', color: '#9b9587' }}>conf {(b.confidence * 100).toFixed(0)}%</span>
-                    <span style={{ fontSize: '10px', color: b.health_score < 60 ? '#d14d41' : '#9b9587' }}>health {b.health_score}</span>
-                    {b.battery_pct != null && <span style={{ fontSize: '10px', color: b.battery_pct < 20 ? '#d14d41' : '#9b9587' }}>🔋{b.battery_pct}%</span>}
-                    {b.anomalies?.length > 0 && (
-                      <span style={{ fontSize: '9px', color: '#da702c' }}>{b.anomalies.join(' · ')}</span>
+                <>
+                  <KVList rows={[
+                    ['Service state', selected.service_state_code || '—'],
+                    ['Flag', selected.flag_type || '—'],
+                    ['Battery', `${selected.battery_pct ?? '—'}%`],
+                    ['IoT', selected.is_online === false ? 'Offline' : 'Online'],
+                    ['Dock', ev.dock_status?.value || '—'],
+                    ['Position age', age(ev.position_age_hours?.value)],
+                    ['Last moved', age(ev.last_moved_age_hours?.value)],
+                    ['Previous state', selected.prev_state || '—'],
+                    ['Changed at', selected.state_changed_at ? formatWhen(selected.state_changed_at) : '—'],
+                    ['Location', selected.address || '—'],
+                  ]} />
+                  <div className="jo-label" style={{ marginTop: '2px' }}>Anomalies</div>
+                  <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', padding: '2px 14px' }}>
+                    {(selected.anomalies || []).length === 0 ? (
+                      <span className="jo-badge" style={{ color: 'var(--jo-success-bright)' }}>none</span>
+                    ) : (
+                      (selected.anomalies || []).map((a) => (
+                        <span key={a} className="jo-badge" style={{ color: 'var(--jo-warning)' }}>{a}</span>
+                      ))
                     )}
-                    <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px' }}>
-                      <button onClick={() => loadInsight(b.bike_id)} style={miniBtn}>{open ? '▴ Why' : '▾ Why'}</button>
-                      {onSelectBike && (
-                        <button onClick={() => onSelectBike(b.bike_id)} style={miniBtn}>🚲 Telemetry</button>
-                      )}
-                    </div>
                   </div>
-                  {open && (
-                    <div style={{ marginTop: '8px', borderTop: '1px solid rgba(206, 205, 195,0.08)', paddingTop: '8px' }}>
-                      {(b.evidence || []).map((e, i) => (
-                        <div key={i} style={{ fontSize: '10px', color: '#b7b1a4', fontFamily: 'monospace' }}>
-                          {e.signal}: {String(e.value)}
-                          {e.age_hours != null ? ` (age ${e.age_hours}h)` : ''}
-                        </div>
-                      ))}
-                      <div style={{ fontSize: '10px', color: '#6f6e69', marginTop: '4px' }}>
-                        {b.prev_state ? `was ${b.prev_state} · ` : ''}changed {b.state_changed_at ? formatWhen(b.state_changed_at) : '—'}
-                      </div>
-                    </div>
-                  )}
-                </div>
+                </>
               );
-            })}
-          </div>
-        </>
-      )}
-
-      {/* ---------------- F2 SLA ---------------- */}
-      {view === 'sla' && (
-        <>
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <Tile label="Open flags" value={sla?.summary?.open ?? '—'} />
-            <Tile label="SLA breached" value={sla?.summary?.breached ?? '—'} color="#da702c" />
-            <Tile label="Critical (2× SLA)" value={sla?.summary?.critical ?? '—'} color="#d14d41" />
-            <Tile label="Untouched" value={sla?.summary?.untouched ?? '—'} color="#b7b1a4" />
-          </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <Chip label="Breached only" active={breachedOnly} onClick={() => setBreachedOnly((v) => !v)} />
-            <span style={{ fontSize: '10px', color: '#6f6e69' }}>
-              SLA: Collect 24h · Service On Site 48h · Inspect 72h · Admin Dock 96h
-            </span>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {(sla?.items || []).map((r) => {
-              const pct = Math.min(100, Math.round(((r.age_minutes || 0) / (r.sla_minutes || 1)) * 100));
-              const color = r.critical ? '#d14d41' : r.breached ? '#da702c' : '#879a39';
-              return (
-                <div key={r.bike_id} style={{
-                  display: 'grid', gridTemplateColumns: '90px 130px 90px 1fr 90px 120px',
-                  gap: '10px', alignItems: 'center', backgroundColor: '#1c1b1a',
-                  border: `1px solid ${color}33`, borderRadius: '12px', padding: '9px 12px',
-                }}>
-                  <span style={{ fontWeight: 800, color: '#FFF', fontSize: '12px' }}>{r.bike_name}</span>
-                  <span style={{ fontSize: '10px', color: '#cecdc3' }}>{r.flag_type}</span>
-                  <span style={{ fontSize: '11px', fontWeight: 800, color }}>{r.age_hours}h</span>
-                  <div style={{ height: '6px', background: 'rgba(206, 205, 195,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
-                    <div style={{ width: `${pct}%`, height: '100%', background: color }} />
-                  </div>
-                  <span style={{ fontSize: '10px', color: '#6f6e69' }}>SLA {r.sla_minutes / 60}h</span>
-                  <span style={{ fontSize: '10px', color: r.breached ? '#da702c' : '#6f6e69' }}>
-                    {r.breached ? (r.critical ? 'CRITICAL' : 'BREACHED') : 'on track'} · {r.action_count} actions
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {/* ---------------- F3 FORECAST ---------------- */}
-      {view === 'forecast' && (
-        <>
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <Tile label="Stations" value={forecast?.summary?.stations ?? '—'} />
-            <Tile label="Stockout alerts" value={forecast?.summary?.stockout_alerts ?? '—'} color="#d14d41" />
-            <Tile label="Overcapacity alerts" value={forecast?.summary?.overcapacity_alerts ?? '—'} color="#da702c" />
-            <Tile label="Horizon" value={`${forecast?.summary?.horizon_hours ?? 12}h`} />
-          </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <Chip label="Alerts only" active={alertsOnly} onClick={() => setAlertsOnly((v) => !v)} />
-            <span style={{ fontSize: '10px', color: '#6f6e69' }}>
-              Projection is next-{forecast?.summary?.horizon_hours ?? 12}h from hour-of-week rental history (28d)
-            </span>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {(forecast?.items || []).map((s) => {
-              const open = expanded === s.station_id;
-              const proj = s.forecast || [];
-              return (
-                <div key={s.station_id} style={{
-                  backgroundColor: '#1c1b1a', borderRadius: '12px', padding: '10px 12px',
-                  border: `1px solid ${s.stockout_at ? 'rgba(209, 77, 65,0.35)' : s.overcapacity_at ? 'rgba(218, 112, 44,0.35)' : 'rgba(206, 205, 195,0.06)'}`,
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 800, color: '#FFF', fontSize: '12px' }}>{s.name || `Station #${s.station_id}`}</span>
-                    <span style={{ fontSize: '10px', color: '#9b9587' }}>rentable {s.rentable_now}/{s.total_docks} · occupied {s.occupied_now}</span>
-                    {s.stockout_at && <span style={{ fontSize: '10px', fontWeight: 800, color: '#d14d41' }}>⚠ stockout ~{formatWhen(s.stockout_at)}</span>}
-                    {s.overcapacity_at && <span style={{ fontSize: '10px', fontWeight: 800, color: '#da702c' }}>⚠ full ~{formatWhen(s.overcapacity_at)}</span>}
-                    {s.already_low && <span style={{ fontSize: '10px', color: '#da702c' }}>already low</span>}
-                    <span style={{ fontSize: '10px', color: '#6f6e69' }}>conf {(s.confidence * 100).toFixed(0)}% · {s.history_rentals} flows/28d</span>
-                    <button onClick={() => setExpanded(open ? null : s.station_id)} style={{ ...miniBtn, marginLeft: 'auto' }}>
-                      {open ? '▴ Hide' : '▾ Projection'}
-                    </button>
-                  </div>
-                  {open && (
-                    <div style={{ marginTop: '10px' }}>
-                      <div style={{ fontSize: '10px', color: '#6f6e69', marginBottom: '4px' }}>projected rentable (next {proj.length}h)</div>
-                      <Bars values={proj.map((p) => p.projected_rentable)} color="#4385be" max={s.total_docks || undefined} />
-                      <div style={{ display: 'flex', gap: '2px', marginTop: '4px' }}>
-                        {proj.map((p) => (
-                          <span key={p.at} style={{ width: '8px', fontSize: '8px', color: '#575653', textAlign: 'center' }}>{p.hour}</span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {/* ---------------- F4 ANOMALIES ---------------- */}
-      {view === 'anomalies' && (
-        <>
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <Tile
-              label="Stream health"
-              value={fleet?.stream_health?.status || '—'}
-              color={fleet?.stream_health?.status === 'OK' ? '#879a39' : '#d14d41'}
-            />
-            <Tile label="Events 24h" value={fleet?.stream_health?.last_24h_events ?? '—'} />
-            <Tile label="Daily baseline" value={fleet?.stream_health?.daily_baseline ?? '—'} />
-            <Tile label="Ratio" value={fleet?.stream_health?.ratio ?? '—'} />
-          </div>
-          <div style={{ backgroundColor: '#1c1b1a', borderRadius: '12px', padding: '12px', border: '1px solid rgba(206, 205, 195,0.06)' }}>
-            <div style={{ fontSize: '10px', color: '#9b9587', marginBottom: '6px' }}>daily event volume (7d)</div>
-            <Bars values={Object.values(fleet?.stream_health?.daily_volumes || {})} color="#3aa99f" />
-          </div>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {Object.entries(fleet?.anomaly_counts || {}).map(([a, n]) => (
-              <Chip key={a} label={a} count={n} color="#da702c" active />
-            ))}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {(fleet?.top_anomalies || []).map((b) => (
-              <div key={b.bike_id} style={{
-                display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
-                backgroundColor: '#1c1b1a', borderRadius: '12px', padding: '9px 12px',
-                border: '1px solid rgba(209, 77, 65,0.2)',
-              }}>
-                <span style={{ fontWeight: 800, color: '#FFF', fontSize: '12px' }}>{b.bike_name}</span>
-                <span style={{ fontSize: '10px', color: '#9b9587' }}>{b.believed_state}</span>
-                <span style={{ fontSize: '10px', color: b.health_score < 60 ? '#d14d41' : '#da702c' }}>health {b.health_score}</span>
-                <span style={{ fontSize: '9px', color: '#da702c' }}>{b.anomalies.join(' · ')}</span>
-                {onSelectBike && (
-                  <button onClick={() => onSelectBike(b.bike_id)} style={{ ...miniBtn, marginLeft: 'auto' }}>🚲 Telemetry</button>
-                )}
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      {/* ---------------- F5 REPLAY ---------------- */}
-      {view === 'replay' && (
-        <>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: '4px', backgroundColor: '#1c1b1a', borderRadius: '10px', padding: '3px' }}>
-              {[['bike', 'Bike'], ['station', 'Station']].map(([k, l]) => (
-                <button key={k} onClick={() => setReplayType(k)} style={{
-                  padding: '5px 10px', borderRadius: '8px', border: 'none', cursor: 'pointer',
-                  fontSize: '11px', fontWeight: 700,
-                  backgroundColor: replayType === k ? '#edb449' : 'transparent',
-                  color: replayType === k ? '#000' : '#9b9587',
-                }}>{l}</button>
-              ))}
+            })()}
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {selected.coordinates && (
+                <a className="jo-btn jo-btn-ghost" style={{ fontSize: '10px', padding: '4px 9px', textDecoration: 'none' }} target="_blank" rel="noopener noreferrer" href={gmapsLink(selected.coordinates.lat, selected.coordinates.lng, selected.address) || '#'}>Maps</a>
+              )}
+              {onSelectBike && (
+                <button className="jo-btn jo-btn-ghost" style={{ fontSize: '10px', padding: '4px 9px' }} onClick={() => onSelectBike(selected.bike_id)}>Open telemetry</button>
+              )}
             </div>
-            <input
-              value={replayId}
-              onChange={(e) => setReplayId(e.target.value)}
-              placeholder={replayType === 'bike' ? 'Bike ID (e.g. 3224)' : 'Station ID (e.g. 958)'}
-              style={{
-                background: '#1c1b1a', border: '1px solid rgba(206, 205, 195,0.1)', borderRadius: '10px',
-                padding: '8px 12px', color: '#FFF', fontSize: '12px', outline: 'none', minWidth: '190px',
-              }}
+          </>
+        ) : view === 'sla' ? (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span className="jo-mono" style={{ fontSize: '14px', color: 'var(--jo-fg-strong)' }}>{selected.bike_name}</span>
+              <span className="jo-badge" style={{ color: 'var(--jo-warning)' }}>{selected.flag_type}</span>
+            </div>
+            <Meter
+              label="Age vs SLA"
+              value={`${selected.age_hours}h / ${selected.sla_minutes / 60}h`}
+              pct={Math.min(100, ((selected.age_minutes || 0) / (selected.sla_minutes || 1)) * 100)}
+              color={selected.critical ? 'var(--jo-danger)' : selected.breached ? 'var(--jo-warning)' : 'var(--jo-success)'}
             />
-            <select value={replayHours} onChange={(e) => setReplayHours(Number(e.target.value))} style={selectStyle}>
-              <option value={6}>last 6h</option>
-              <option value={24}>last 24h</option>
-              <option value={72}>last 3d</option>
-              <option value={168}>last 7d</option>
-              <option value={336}>last 14d</option>
-            </select>
-            <button onClick={runReplay} disabled={replaying} style={{
-              padding: '8px 16px', borderRadius: '10px', cursor: replaying ? 'wait' : 'pointer',
-              backgroundColor: 'rgba(58, 169, 159,0.12)', border: '1px solid #3aa99f', color: '#3aa99f',
-              fontSize: '11px', fontWeight: 800,
-            }}>
-              {replaying ? '⏳ Loading…' : '🎬 Load replay'}
-            </button>
-            {replay && (
-              <span style={{ fontSize: '11px', color: '#9b9587' }}>
-                {replay.events} events · {replay.positions} with GPS
-              </span>
+            <KVList rows={[
+              ['Status', selected.critical ? 'CRITICAL (2× SLA)' : selected.breached ? 'BREACHED' : 'on track'],
+              ['Opened at', selected.opened_at ? formatWhen(selected.opened_at) : '—'],
+              ['Age', `${selected.age_hours}h`],
+              ['Actions taken', selected.action_count],
+              ['Service state', selected.service_state_code || '—'],
+              ['Station', selected.station_id ? `Station #${selected.station_id}` : '—'],
+            ]} />
+            {onSelectBike && (
+              <button className="jo-btn jo-btn-ghost" style={{ fontSize: '10px', padding: '4px 9px', alignSelf: 'flex-start' }} onClick={() => onSelectBike(selected.bike_id)}>Open telemetry</button>
             )}
-          </div>
-          {replay && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              {replay.timeline.map((e) => (
-                <div key={e.id} style={{
-                  display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap',
-                  backgroundColor: '#1c1b1a', borderRadius: '10px', padding: '7px 12px',
-                  fontSize: '11px',
-                }}>
-                  <span style={{ fontFamily: 'monospace', color: '#6f6e69', fontSize: '10px', minWidth: '120px' }}>
-                    {formatWhen(e.timestamp)}
-                  </span>
-                  <span style={{ fontWeight: 800, color: '#3aa99f', fontSize: '10px', minWidth: '150px' }}>{e.event_type}</span>
-                  <span style={{ color: '#cecdc3', flex: 1 }}>{e.message}</span>
-                  {e.lat != null && (
-                    <a
-                      href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${e.lat},${e.lng}`}
-                      target="_blank" rel="noopener noreferrer"
-                      style={{ fontSize: '9px', color: '#edb449', textDecoration: 'none' }}
-                    >
-                      📍 {Number(e.lat).toFixed(4)}, {Number(e.lng).toFixed(4)}
-                    </a>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          {!replay && (
-            <div style={{ textAlign: 'center', padding: '40px', color: '#9b9587', fontSize: '12px' }}>
-              Pick a bike or station and hit <strong>Load replay</strong> — a scrub-style timeline over the event history.
-            </div>
-          )}
-        </>
-      )}
+          </>
+        ) : view === 'forecast' ? (
+          <>
+            <span className="jo-heading" style={{ fontSize: '13px' }}>{selected.name}</span>
+            <Meter label="Occupancy" value={`${selected.occupied_now}/${selected.total_docks}`} pct={selected.total_docks ? (selected.occupied_now / selected.total_docks) * 100 : 0} color="var(--jo-primary)" />
+            <div className="jo-label">Projected rentable · next {selected.forecast?.length || 0}h</div>
+            <BarRow values={(selected.forecast || []).map((f) => f.projected_rentable)} max={selected.total_docks || undefined} color={selected.stockout_at ? 'var(--jo-danger)' : 'var(--jo-info)'} />
+            <KVList rows={[
+              ['Rentable now', selected.rentable_now],
+              ['Stockout', selected.stockout_at ? formatWhen(selected.stockout_at) : selected.already_low ? 'already low' : 'none in horizon'],
+              ['Overcapacity', selected.overcapacity_at ? formatWhen(selected.overcapacity_at) : 'none in horizon'],
+              ['Confidence', `${Math.round((selected.confidence || 0) * 100)}%`],
+              ['History flows (28d)', selected.history_rentals],
+              ['Computed', selected.computed_at ? formatWhen(selected.computed_at) : '—'],
+            ]} />
+          </>
+        ) : (
+          <>
+            <span className="jo-mono" style={{ fontSize: '13px', color: 'var(--jo-fg-strong)' }}>{replayEvent?.event_type}</span>
+            <div style={{ fontSize: '11.5px', color: 'var(--jo-fg)' }}>{replayEvent?.message}</div>
+            <InspectorMap lat={replayEvent?.lat} lng={replayEvent?.lng} accent="var(--jo-info)" show={showPreviews} label="event" />
+            <KVList rows={[
+              ['Time', replayEvent?.timestamp ? formatWhen(replayEvent.timestamp) : '—'],
+              ['Type', replayEvent?.event_type],
+              ['Rental', replayEvent?.rental_id ?? '—'],
+              ['Station', replayEvent?.station_id ?? '—'],
+              ['Customer', replayEvent?.customer_id ?? '—'],
+              ['Coords', replayEvent?.lat != null ? `${replayEvent.lat.toFixed(5)}, ${replayEvent.lng.toFixed(5)}` : '—'],
+            ]} />
+          </>
+        )}
+      </aside>
     </div>
   );
 }
-
-const miniBtn = {
-  padding: '4px 9px', borderRadius: '7px', cursor: 'pointer',
-  backgroundColor: 'rgba(206, 205, 195,0.06)', border: '1px solid rgba(206, 205, 195,0.12)',
-  color: '#cecdc3', fontSize: '10px', fontWeight: 700,
-};
-
-const selectStyle = {
-  backgroundColor: '#282726', color: '#cecdc3', border: '1px solid rgba(206, 205, 195,0.1)',
-  borderRadius: '8px', padding: '6px 8px', fontSize: '11px', outline: 'none', cursor: 'pointer',
-};

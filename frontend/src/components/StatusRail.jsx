@@ -1,4 +1,17 @@
 import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  Bike,
+  Brain,
+  CircleAlert,
+  ClipboardList,
+  Radio,
+  TriangleAlert,
+  Zap,
+  Flag,
+  BatteryCharging,
+  ShieldCheck,
+} from 'lucide-react';
 
 const API_BASE = '/api/v1';
 
@@ -7,7 +20,7 @@ function Section({ title, icon, count, defaultOpen = true, children }) {
   return (
     <div className="jo-section">
       <button className="jo-section-head" data-open={open} onClick={() => setOpen((o) => !o)}>
-        <span style={{ opacity: 0.85 }}>{icon}</span>
+        <span style={{ display: 'inline-flex', color: 'var(--jo-subtle)' }}>{icon}</span>
         <span>{title}</span>
         {count != null && <span style={{ marginLeft: 'auto', color: 'var(--jo-subtle)', fontWeight: 600 }}>{count}</span>}
         <span className="jo-chev" style={count != null ? { marginLeft: '8px' } : undefined}>⌄</span>
@@ -94,7 +107,7 @@ export default function StatusRail({
 
   return (
     <aside className="jo-inspector">
-      <Section title="Fleet" icon="🚲" count={vehicles.length || null}>
+      <Section title="Fleet" icon={<Bike size={14} strokeWidth={1.75} />} count={vehicles.length || null}>
         <KV
           label="Rentable"
           value={rentable.toLocaleString()}
@@ -110,7 +123,7 @@ export default function StatusRail({
         )}
       </Section>
 
-      <Section title="Flags & SLA" icon="🚩" count={openFlags || null}>
+      <Section title="Flags & SLA" icon={<Flag size={14} strokeWidth={1.75} />} count={openFlags || null}>
         <KV
           label="Breached SLA"
           value={`${breached}${critical ? ` · ${critical} critical` : ''}`}
@@ -129,7 +142,7 @@ export default function StatusRail({
         />
       </Section>
 
-      <Section title="Stations" icon="⚡" count={stations.length || null}>
+      <Section title="Stations" icon={<Zap size={14} strokeWidth={1.75} />} count={stations.length || null}>
         <KV
           label="Dock occupancy"
           value={`${occupied} / ${totalDocks}`}
@@ -148,7 +161,7 @@ export default function StatusRail({
         />
       </Section>
 
-      <Section title="Live rentals" icon="🔄" count={rentalsFeed?.active_count ?? null}>
+      <Section title="Live rentals" icon={<Activity size={14} strokeWidth={1.75} />} count={rentalsFeed?.active_count ?? null}>
         <KV label="Active now" value={rentalsFeed?.active_count ?? '—'} color="var(--jo-success-bright)" />
         <KV
           label="Latest start"
@@ -161,7 +174,7 @@ export default function StatusRail({
         />
       </Section>
 
-      <Section title="Trip watch" icon="📋" count={tripWatch?.report?.total_trips ?? null}>
+      <Section title="Trip watch" icon={<ClipboardList size={14} strokeWidth={1.75} />} count={tripWatch?.report?.total_trips ?? null}>
         <KV
           label="Need recovery"
           value={tripWatch?.report?.needs_recovery ?? '—'}
@@ -175,7 +188,7 @@ export default function StatusRail({
         />
       </Section>
 
-      <Section title="Data health" icon="🧠" count={matchPct != null ? `${matchPct}%` : null}>
+      <Section title="Data health" icon={<Brain size={14} strokeWidth={1.75} />} count={matchPct != null ? `${matchPct}%` : null}>
         <KV
           label="Integrity match"
           value={matchPct != null ? `${matchPct}%` : '—'}
@@ -198,7 +211,7 @@ export default function StatusRail({
         />
       </Section>
 
-      <Section title="Coverage" icon="📡" defaultOpen={false}>
+      <Section title="Coverage" icon={<Radio size={14} strokeWidth={1.75} />} defaultOpen={false}>
         <KV label="Bikes tracked" value={vehicles.length.toLocaleString()} />
         <KV label="Stations synced" value={stations.length} />
         <KV label="States modelled" value={Object.keys(dist).length || '—'} />
@@ -207,12 +220,12 @@ export default function StatusRail({
 
       {onOpenDrawer && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '12px 14px' }}>
-          <button className="jo-chip" onClick={() => onOpenDrawer('alerts')}>⚠ Alerts</button>
-          <button className="jo-chip" onClick={() => onOpenDrawer('flags')}>🚩 Flags</button>
-          <button className="jo-chip" onClick={() => onOpenDrawer('collects')}>🛑 Collects</button>
-          <button className="jo-chip" onClick={() => onOpenDrawer('battery')}>🔋 Battery</button>
-          <button className="jo-chip" onClick={() => onOpenDrawer('tripwatch')}>📋 Trip watch</button>
-          <button className="jo-chip" onClick={() => onOpenDrawer('audit')}>🧠 Audit</button>
+          <button className="jo-chip" onClick={() => onOpenDrawer('alerts')}><CircleAlert size={13} strokeWidth={1.75} /> Alerts</button>
+          <button className="jo-chip" onClick={() => onOpenDrawer('flags')}><Flag size={13} strokeWidth={1.75} /> Flags</button>
+          <button className="jo-chip" onClick={() => onOpenDrawer('collects')}><TriangleAlert size={13} strokeWidth={1.75} /> Collects</button>
+          <button className="jo-chip" onClick={() => onOpenDrawer('battery')}><BatteryCharging size={13} strokeWidth={1.75} /> Battery</button>
+          <button className="jo-chip" onClick={() => onOpenDrawer('tripwatch')}><ClipboardList size={13} strokeWidth={1.75} /> Trip watch</button>
+          <button className="jo-chip" onClick={() => onOpenDrawer('audit')}><ShieldCheck size={13} strokeWidth={1.75} /> Audit</button>
         </div>
       )}
     </aside>

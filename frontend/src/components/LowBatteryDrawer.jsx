@@ -1,7 +1,20 @@
 import React, { useMemo, useState } from 'react';
+import { Bike, Clipboard, Footprints, MapPin } from 'lucide-react';
+
+import EntityCard from './EntityCard.jsx';
 import {
-  formatWhen, esriSnapshot, gmapsLink, googleStreetView,
+  parseUtc, formatWhen, darkTile, gmapsLink, googleStreetView,
 } from '../utils/geo.js';
+
+function ageLabel(iso) {
+  const d = parseUtc(iso);
+  if (!d) return '\u2014';
+  const m = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
 
 function battColor(pct) {
   if (pct <= 5) return '#d14d41';
@@ -13,6 +26,7 @@ function battColor(pct) {
 export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events = {}, stations = [], onSelectBike }) {
   const [copiedId, setCopiedId] = useState(null);
   const [showUnknown, setShowUnknown] = useState(false);
+  const [showPreviews, setShowPreviews] = useState(false);
 
   const stationById = useMemo(() => {
     const m = {};
@@ -107,63 +121,43 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
 
   const renderConfirmed = (r) => {
     const { v, ev, lat, lng, address, pct } = r;
+    const maps = gmapsLink(lat, lng, address);
+    const sv = googleStreetView(lat, lng);
     return (
-      <div key={v.id} style={{
-        borderRadius: '14px', backgroundColor: '#282726',
-        border: `1px solid ${battColor(pct)}55`, padding: '14px',
-        display: 'flex', flexDirection: 'column', gap: '10px',
-      }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontWeight: 650, color: '#FFFFFF', fontSize: '14px' }}>
-            {v.name} <span style={{ color: '#6f6e69', fontWeight: '600', fontSize: '11px' }}>#{v.id}</span>
-          </span>
-          <span style={{
-            padding: '3px 9px', borderRadius: '999px', fontSize: '11px', fontWeight: 700,
-            backgroundColor: `${battColor(pct)}22`, color: battColor(pct),
-          }}>{pct}%</span>
-        </div>
-
-        <div style={{ fontSize: '11px', color: '#9b9587' }}>
-          {ev.went_low_at
-            ? <>Went low at <strong style={{ color: '#cecdc3' }}>{ev.battery_at_event != null ? `${ev.battery_at_event}%` : ''}</strong> · {formatWhen(ev.went_low_at)}</>
-            : <span style={{ color: '#6f6e69' }}>No low-battery event on record</span>}
-        </div>
-
-        {lat != null && (
-          <div style={{
-            position: 'relative', borderRadius: '10px', overflow: 'hidden',
-            border: '1px solid rgba(206, 205, 195,0.08)', lineHeight: 0, backgroundColor: '#100f0f',
-          }}>
-            <img
-              src={esriSnapshot(lat, lng)}
-              alt={`Map around ${v.name}`}
-              loading="lazy"
-              style={{ width: '100%', height: '160px', objectFit: 'cover', display: 'block' }}
-            />
-            <span style={{
-              position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
-              width: '10px', height: '10px', borderRadius: '50%',
-              backgroundColor: '#d14d41', border: '2px solid #FFFFFF',
-            }} />
-          </div>
-        )}
-
-        <div style={{ fontSize: '11px', lineHeight: 1.5 }}>
-          <div style={{ color: '#6f6e69', fontSize: '10px', textTransform: 'uppercase', fontWeight: 'bold' }}>
-            {r.docked ? 'Docked at' : 'Last seen'}
-          </div>
-          <span style={{ color: '#cecdc3' }}>{address || 'Address unavailable'}</span>
-          {lat != null && (
-            <div style={{ color: '#6f6e69', fontFamily: 'monospace', fontSize: '10px', marginTop: '2px' }}>
-              {lat.toFixed(5)}, {lng.toFixed(5)}
-            </div>
-          )}
-        </div>
-
-        {renderButtons(r)}
-      </div>
+      <EntityCard
+        key={v.id}
+        accent={battColor(pct)}
+        title={v.name}
+        id={v.id}
+        subtitle={
+          ev.went_low_at
+            ? `Went low at ${ev.battery_at_event != null ? `${ev.battery_at_event}%` : '—'} · ${formatWhen(ev.went_low_at)}`
+            : 'No low-battery event on record'
+        }
+        badges={[
+          { label: `${pct}%`, color: battColor(pct), bg: `${battColor(pct)}22` },
+          { label: v.is_online ? 'Online' : 'Offline', color: v.is_online ? 'var(--jo-success-bright)' : 'var(--jo-faint)' },
+        ]}
+        stats={[
+          { label: 'Battery', value: `${pct}%`, bar: pct, barColor: battColor(pct), color: battColor(pct) },
+          { label: 'State', value: v.service_state_code || '—' },
+          { label: 'Went low', value: ageLabel(ev.went_low_at), color: 'var(--jo-warning)' },
+          { label: 'Location', value: address || 'Address unavailable' },
+          { label: 'Coords', value: lat != null ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : '—', mono: true },
+          { label: 'Dock', value: v.dock_status || '—' },
+        ]}
+        media={showPreviews && lat != null ? darkTile(lat, lng) : null}
+        mediaAlt={`Map around ${v.name}`}
+        actions={[
+          { label: copiedId === v.id ? 'Copied' : 'Copy', icon: Clipboard, onClick: () => copy(v.id, address) },
+          { label: 'Maps', icon: MapPin, href: maps || undefined },
+          ...(sv ? [{ label: 'Street', icon: Footprints, href: sv }] : []),
+          ...(onSelectBike ? [{ label: 'Telemetry', icon: Bike, onClick: () => onSelectBike(v.id) }] : []),
+        ]}
+      />
     );
   };
+
 
   const renderCompact = (r) => (
     <div key={r.v.id} style={{
@@ -209,10 +203,20 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
                 {bikes.length} bikes under 20% · {confirmed.length} confirmed low · {unknown.length} no reading
               </p>
             </div>
-            <button onClick={onClose} style={{
-              background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
-              color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer',
-            }}>✕</button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--jo-muted)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={showPreviews}
+                  onChange={(e) => setShowPreviews(e.target.checked)}
+                />
+                Map previews
+              </label>
+              <button onClick={onClose} style={{
+                background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
+                color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer',
+              }}>✕</button>
+            </div>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
@@ -224,7 +228,7 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
 
           {rollup.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '10px', color: '#9b9587', fontWeight: 'bold', textTransform: 'uppercase' }}>
+              <span style={{ fontSize: '10px', color: 'var(--jo-subtle)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                 Hotspots by station
               </span>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>

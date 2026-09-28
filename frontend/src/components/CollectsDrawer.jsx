@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 
 import {
-  parseUtc, formatWhen, esriSnapshot, gmapsLink, googleStreetView,
+  parseUtc, darkTile, gmapsLink, googleStreetView,
 } from '../utils/geo.js';
+
+const COLLECT_COLS = "96px 122px 62px 1fr 70px 78px";
 
 const DAY_START = 6;
 const DAY_END = 18;
@@ -25,8 +27,20 @@ function isNighttime(iso) {
   return inWindow(iso, NIGHT_START, NIGHT_END);
 }
 
+function ageLabel(iso) {
+  const d = parseUtc(iso);
+  if (!d) return '\u2014';
+  const m = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
 export default function CollectsDrawer({ isOpen, onClose, collects = [], events = {}, stations = [], onSelectBike }) {
   const [timeFilter, setTimeFilter] = useState('day'); // 'all' | 'day' | 'night'
+  const [showPreviews, setShowPreviews] = useState(false);
+  const [expandedId, setExpandedId] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
 
   const stationById = useMemo(() => {
@@ -86,7 +100,7 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
       justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
     }}>
       <div style={{
-        width: '100%', maxWidth: '560px', backgroundColor: '#1c1b1a',
+        width: '100%', maxWidth: '780px', backgroundColor: '#1c1b1a',
         borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
         boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
@@ -130,123 +144,168 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
               <option value="day">Daytime only (6:00–18:00 local)</option>
               <option value="night">Night shift only (19:00–5:00 local)</option>
             </select>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={showPreviews}
+                onChange={(e) => setShowPreviews(e.target.checked)}
+              />
+              Map previews
+            </label>
           </label>
 
-          {rows.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '40px 20px', color: '#9b9587', fontSize: '12px' }}>
-              No collects in this window.
+          <div className="jo-panel" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" }}>
+            <div
+              className="jo-thead"
+              style={{ gridTemplateColumns: COLLECT_COLS, padding: "9px 12px", background: "var(--jo-surface-2)", position: "sticky", top: 0, zIndex: 1 }}
+            >
+              <span>Bike</span>
+              <span>Flag</span>
+              <span>Battery</span>
+              <span>Flagged by</span>
+              <span>Age</span>
+              <span />
             </div>
-          ) : (
-            rows.map(({ v, ev, stationAddress, lat, lng, address, isDocked }) => {
-              const maps = gmapsLink(lat, lng, address);
-              return (
-                <div key={v.id} style={{
-                  borderRadius: '14px', backgroundColor: '#282726',
-                  border: '1px solid rgba(209, 77, 65,0.25)', padding: '14px',
-                  display: 'flex', flexDirection: 'column', gap: '10px',
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontWeight: 650, color: '#FFFFFF', fontSize: '14px' }}>
-                      {v.name} <span style={{ color: '#6f6e69', fontWeight: '600', fontSize: '11px' }}>#{v.id}</span>
-                    </span>
-                    <span style={{
-                      padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: 650,
-                      backgroundColor: 'rgba(209, 77, 65,0.15)', color: '#d14d41',
-                    }}>COLLECT</span>
-                  </div>
 
-                  <div style={{ fontSize: '11px', color: '#9b9587' }}>
-                    {ev.reported_at
-                      ? <>Flagged by <strong style={{ color: '#cecdc3' }}>{ev.reported_by || `user #${ev.reported_by_id}`}</strong> · {formatWhen(ev.reported_at)}</>
-                      : <span style={{ color: '#6f6e69' }}>No flag event on record</span>}
-                  </div>
-
-                  {lat != null && (
-                    <div style={{
-                      position: 'relative', borderRadius: '10px', overflow: 'hidden',
-                      border: '1px solid rgba(206, 205, 195,0.08)', lineHeight: 0,
-                      backgroundColor: '#100f0f',
-                    }}>
-                      <img
-                        src={esriSnapshot(lat, lng)}
-                        alt={`Map around ${v.name}`}
-                        loading="lazy"
-                        style={{ width: '100%', height: '170px', objectFit: 'cover', display: 'block' }}
-                      />
-                      <span style={{
-                        position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
-                        width: '10px', height: '10px', borderRadius: '50%',
-                        backgroundColor: '#d14d41', border: '2px solid #FFFFFF',
-                      }} />
+            {rows.length === 0 ? (
+              <div style={{ textAlign: "center", padding: "40px 20px", color: "var(--jo-subtle)", fontSize: "12px" }}>
+                No collects in this window.
+              </div>
+            ) : (
+              rows.map(({ v, ev, stationAddress, lat, lng, address, isDocked }) => {
+                const maps = gmapsLink(lat, lng, address);
+                const sv = googleStreetView(lat, lng);
+                const tile = showPreviews && lat != null ? darkTile(lat, lng) : null;
+                const open = expandedId === v.id;
+                const batt = v.battery_pct ?? 0;
+                return (
+                  <div key={v.id}>
+                    <div
+                      className="jo-row"
+                      onClick={() => setExpandedId(open ? null : v.id)}
+                      style={{
+                        gridTemplateColumns: COLLECT_COLS,
+                        border: "none",
+                        borderTop: "1px solid var(--jo-border)",
+                        borderRadius: 0,
+                        background: open ? "var(--jo-surface-2)" : "transparent",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span
+                        className="jo-mono"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onSelectBike) onSelectBike(v.id);
+                        }}
+                        style={{ color: "var(--jo-fg-strong)", fontSize: "12px", textDecoration: "underline dotted", textUnderlineOffset: "3px" }}
+                      >
+                        {v.name}
+                      </span>
+                      <span style={{ display: "flex", gap: "4px", justifySelf: "start" }}>
+                        <span className="jo-badge" style={{ color: "var(--jo-danger-bright)", background: "rgba(209, 77, 65, 0.15)" }}>
+                          COLLECT
+                        </span>
+                        {isDocked && <span className="jo-badge" style={{ color: "var(--jo-primary)" }}>Docked</span>}
+                      </span>
+                      <span className="jo-mono" style={{ fontSize: "11px", color: batt < 20 ? "var(--jo-danger-bright)" : "var(--jo-muted)" }}>
+                        {batt}%
+                      </span>
+                      <span style={{ fontSize: "11px", color: "var(--jo-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {ev.reported_by || (ev.reported_by_id ? `user #${ev.reported_by_id}` : "unattributed")}
+                      </span>
+                      <span className="jo-mono" style={{ fontSize: "11px", color: "var(--jo-warning)" }}>
+                        {ageLabel(ev.reported_at)}
+                      </span>
+                      <button
+                        className="jo-btn jo-btn-ghost"
+                        style={{ padding: "3px 8px", fontSize: "10px", justifySelf: "end" }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onSelectBike) onSelectBike(v.id);
+                        }}
+                      >
+                        Telemetry
+                      </button>
                     </div>
-                  )}
 
-                  <div style={{ fontSize: '11px', lineHeight: 1.5 }}>
-                    <div style={{ color: '#6f6e69', fontSize: '10px', textTransform: 'uppercase', fontWeight: 'bold' }}>
-                      {stationAddress ? 'Docked at' : isDocked ? 'Station' : 'Last seen'}
-                    </div>
-                    <span style={{ color: '#cecdc3' }}>{address || 'Address unavailable'}</span>
-                    {lat != null && (
-                      <div style={{ color: '#6f6e69', fontFamily: 'monospace', fontSize: '10px', marginTop: '2px' }}>
-                        {lat.toFixed(5)}, {lng.toFixed(5)}
+                    {open && (
+                      <div style={{ margin: "10px 12px 12px", padding: "10px 12px", borderRadius: "10px", background: "var(--jo-bg)", border: "1px solid var(--jo-border)", display: "flex", flexDirection: "column", gap: "10px" }}>
+                        {tile && (
+                          <div style={{ position: "relative", borderRadius: "10px", overflow: "hidden", border: "1px solid var(--jo-border)", height: "148px", background: "var(--jo-bg)" }}>
+                            <img
+                              src={tile.url}
+                              alt={`Map around ${v.name}`}
+                              loading="lazy"
+                              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", filter: "saturate(0.85) brightness(0.92)" }}
+                            />
+                            <span
+                              style={{
+                                position: "absolute",
+                                left: `${(tile.px / tile.size) * 100}%`,
+                                top: `${(tile.py / tile.size) * 100}%`,
+                                transform: "translate(-50%,-50%)",
+                                width: "11px",
+                                height: "11px",
+                                borderRadius: "50%",
+                                background: "var(--jo-danger)",
+                                border: "2px solid var(--jo-fg-strong)",
+                                boxShadow: "0 0 0 3px rgba(0,0,0,0.45)",
+                              }}
+                            />
+                            <span style={{ position: "absolute", right: "8px", bottom: "6px", fontSize: "9px", color: "var(--jo-muted)", background: "rgba(16,15,15,0.72)", borderRadius: "4px", padding: "1px 5px" }}>
+                              dark · {tile.zoom} · {lat.toFixed(5)}, {lng.toFixed(5)}
+                            </span>
+                          </div>
+                        )}
+
+                        <div style={{ display: "flex", flexDirection: "column" }}>
+                          {[
+                            ["Bike", `${v.name} (#${v.id})`],
+                            ["Service state", v.service_state_code || "—"],
+                            ["Battery", `${batt}%`],
+                            ["IoT", v.is_online === false ? "Offline" : "Online"],
+                            ["Flag age", ageLabel(ev.reported_at)],
+                            ["Flagged by", ev.reported_by || "unattributed"],
+                            ["Dock", v.dock_status || "—"],
+                            ["Locally pinned", v.is_locally_pinned ? "Yes" : "No"],
+                            [stationAddress ? "Docked at" : "Last seen", address || "—"],
+                            ["Coords", lat != null ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : "—"],
+                          ].map(([k, val]) => (
+                            <div className="jo-kv" key={k}>
+                              <span className="jo-k">{k}</span>
+                              <span className="jo-v">{val ?? "—"}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          <button className="jo-btn jo-btn-ghost" onClick={() => copy(v.id, address)} style={{ fontSize: "10px", padding: "4px 9px" }}>
+                            {copiedId === v.id ? "Copied" : "Copy address"}
+                          </button>
+                          {maps && (
+                            <a href={maps} target="_blank" rel="noopener noreferrer" className="jo-btn jo-btn-ghost" style={{ fontSize: "10px", padding: "4px 9px", textDecoration: "none" }}>
+                              Open in Maps
+                            </a>
+                          )}
+                          {sv && (
+                            <a href={sv} target="_blank" rel="noopener noreferrer" className="jo-btn jo-btn-ghost" style={{ fontSize: "10px", padding: "4px 9px", textDecoration: "none" }}>
+                              Street View
+                            </a>
+                          )}
+                          {onSelectBike && (
+                            <button className="jo-btn jo-btn-ghost" onClick={() => onSelectBike(v.id)} style={{ fontSize: "10px", padding: "4px 9px" }}>
+                              Telemetry
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
-
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <button
-                      onClick={() => copy(v.id, address)}
-                      style={{
-                        flex: 1, minWidth: '120px', padding: '7px', borderRadius: '8px',
-                        backgroundColor: '#343331', border: '1px solid rgba(206, 205, 195,0.1)',
-                        color: '#FFFFFF', fontSize: '10px', fontWeight: '700', cursor: 'pointer',
-                      }}
-                    >
-                      {copiedId === v.id ? '✔ Copied' : '📋 Copy address'}
-                    </button>
-                    <a
-                      href={maps || '#'}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{
-                        flex: 1, minWidth: '120px', padding: '7px', borderRadius: '8px', textAlign: 'center',
-                        backgroundColor: 'rgba(237, 180, 73,0.1)', border: '1px solid rgba(237, 180, 73,0.3)',
-                        color: '#edb449', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
-                      }}
-                    >
-                      📍 Open in Google Maps
-                    </a>
-                    {googleStreetView(lat, lng) && (
-                      <a
-                        href={googleStreetView(lat, lng)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{
-                          flex: 1, minWidth: '120px', padding: '7px', borderRadius: '8px', textAlign: 'center',
-                          backgroundColor: 'rgba(58, 169, 159,0.1)', border: '1px solid rgba(58, 169, 159,0.3)',
-                          color: '#3aa99f', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
-                        }}
-                      >
-                        🚶 Street View
-                      </a>
-                    )}
-                    {onSelectBike && (
-                      <button
-                        onClick={() => onSelectBike(v.id)}
-                        style={{
-                          flex: 1, minWidth: '120px', padding: '7px', borderRadius: '8px',
-                          backgroundColor: 'rgba(67, 133, 190,0.12)', border: '1px solid rgba(67, 133, 190,0.3)',
-                          color: '#4385be', fontSize: '10px', fontWeight: '700', cursor: 'pointer',
-                        }}
-                      >
-                        🚲 Telemetry
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
+                );
+              })
+            )}
+          </div>
         </div>
 
         <button onClick={onClose} style={{

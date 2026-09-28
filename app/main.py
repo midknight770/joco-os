@@ -394,16 +394,22 @@ class OptimizeRouteRequest(BaseModel):
     associate_name: str = "Risheet"
     start_lat: float = 40.7525
     start_lng: float = -73.9965
-    initial_warehouse_stock: int = 15
-    max_lifts: int = 30
+    mode: str = "collect"                 # collect | both | deploy
+    warehouse_stock: int = 0
+    max_legs: int = 4
+    # legacy fields kept for backward compatibility
+    initial_warehouse_stock: Optional[int] = None
+    max_lifts: Optional[int] = None
     custom_max_lifts: Optional[int] = None
 
 
 @app.post("/api/v1/dispatch/optimize-route", status_code=status.HTTP_200_OK, tags=["Dispatch"])
 async def generate_optimized_dispatch_route(req: OptimizeRouteRequest, db: AsyncSession = Depends(get_db)):
-    effective_lifts = req.custom_max_lifts if req.custom_max_lifts is not None else req.max_lifts
     capacity_map = {"TRUCK": 24, "UHAUL": 11, "VAN": 9}
     v_cap = capacity_map.get(req.vehicle_type.upper(), 24)
+    stock = req.warehouse_stock
+    if not stock and req.initial_warehouse_stock is not None:
+        stock = req.initial_warehouse_stock
 
     result = await ShiftDispatchOptimizer.generate_shift_manifest(
         db=db,
@@ -411,15 +417,16 @@ async def generate_optimized_dispatch_route(req: OptimizeRouteRequest, db: Async
         vehicle_type=req.vehicle_type,
         start_lat=req.start_lat,
         start_lng=req.start_lng,
-        max_lifts=effective_lifts,
+        mode=req.mode,
+        warehouse_stock=stock,
         vehicle_capacity=v_cap,
-        initial_warehouse_stock=req.initial_warehouse_stock
+        max_legs=max(1, min(req.max_legs, 12)),
     )
     result["slack_route"] = format_slack_route(
         result,
         associate=req.associate_name,
         vehicle_type=req.vehicle_type,
-        initial_stock=req.initial_warehouse_stock,
+        initial_stock=stock,
     )
     return result
 
@@ -821,6 +828,94 @@ async def get_all_stations_bff(
         _build_station_payload(s, bikes_by_station.get(s.id, []), bikes_by_port)
         for s in stations
     ])
+
+
+@app.get("/api/v1/docks/summary", status_code=status.HTTP_200_OK, tags=["BFF"])
+async def get_docks_summary(db: AsyncSession = Depends(get_db)):
+    """Dock/port telemetry for the supervisor: occupancy, telemetry coverage,
+    charging, and the docks that disagree with bike telemetry (disputes)."""
+    cached = _cache_get("docks-summary")
+    if cached is not None:
+        return cached
+
+    stations = (await db.execute(
+        select(Station).options(selectinload(Station.ports))
+    )).scalars().all()
+    bikes = (await db.execute(select(Bike))).scalars().all()
+
+    bike_by_port = {}
+    for b in bikes:
+        if b.port_id and b.port_id not in bike_by_port:
+            bike_by_port[b.port_id] = b
+
+    totals = {"docks": 0, "occupied": 0, "vacant": 0, "telemetry": 0,
+              "charging": 0, "occupied_unknown_bike": 0, "faulty": 0}
+    station_rows = []
+    issues = []
+
+    for s in stations:
+        s_occ = s_vac = s_tel = s_chg = s_unknown = 0
+        for p in s.ports:
+            totals["docks"] += 1
+            if p.is_faulty:
+                totals["faulty"] += 1
+            if p.state == "OCCUPIED":
+                totals["occupied"] += 1
+                s_occ += 1
+                has_tel = bool(p.vehicle_name or p.telemetry_updated_at)
+                if has_tel:
+                    totals["telemetry"] += 1
+                    s_tel += 1
+                else:
+                    totals["occupied_unknown_bike"] += 1
+                    s_unknown += 1
+                    issues.append({
+                        "type": "OCCUPIED_UNKNOWN_BIKE",
+                        "station_id": s.id,
+                        "station_name": s.name,
+                        "port_id": p.id,
+                        "detail": "Dock reports occupied; legacy has no bike telemetry for it",
+                    })
+                if p.is_charging:
+                    totals["charging"] += 1
+                    s_chg += 1
+            elif p.state == "VACANT":
+                totals["vacant"] += 1
+                s_vac += 1
+                b = bike_by_port.get(p.id)
+                if b is not None:
+                    issues.append({
+                        "type": "BIKE_CLAIMS_VACANT_PORT",
+                        "station_id": s.id,
+                        "station_name": s.name,
+                        "port_id": p.id,
+                        "bike_id": b.id,
+                        "bike_name": b.name,
+                        "detail": "Bike claims this dock but the dock reports it vacant",
+                    })
+        station_rows.append({
+            "station_id": s.id,
+            "name": s.name,
+            "branch_name": s.branch_name,
+            "total": len(s.ports),
+            "occupied": s_occ,
+            "vacant": s_vac,
+            "occupied_pct": round((s_occ / len(s.ports)) * 100, 1) if s.ports else 0.0,
+            "telemetry_ports": s_tel,
+            "charging_ports": s_chg,
+            "unknown_bike_ports": s_unknown,
+        })
+
+    station_rows.sort(key=lambda r: (-r["occupied_pct"], r["name"] or ""))
+    result = {
+        "totals": totals,
+        "telemetry_coverage_pct": round(
+            (totals["telemetry"] / totals["occupied"]) * 100, 1
+        ) if totals["occupied"] else 0.0,
+        "stations": station_rows,
+        "issues": issues,
+    }
+    return _cache_set("docks-summary", result)
 
 
 @app.get("/api/v1/branches", status_code=status.HTTP_200_OK, tags=["BFF"])

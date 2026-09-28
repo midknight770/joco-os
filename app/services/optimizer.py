@@ -71,22 +71,36 @@ class ShiftDispatchOptimizer:
         vehicle_type: str = "UHAUL",
         start_lat: float = 40.7525,
         start_lng: float = -73.9965,
-        max_lifts: int = 30,
+        mode: str = "collect",
+        warehouse_stock: int = 0,
         vehicle_capacity: int = 24,
-        initial_warehouse_stock: int = 15
+        max_legs: int = 4,
+        initial_warehouse_stock: Optional[int] = None,
     ) -> Dict[str, Any]:
-        
-        # 1. Harvest In-Field Pickup Candidates (outside depots)
-        bikes_res = await db.execute(select(Bike))
-        all_bikes = bikes_res.scalars().all()
+        """Leg-based dispatch plan.
 
-        pickup_targets = []
+        The van is a hard-capacity bucket. A leg runs until the van is full
+        (collections) or empty (deployments), then the associate returns to the
+        warehouse so the next leg can start. No lift ceiling: the number of legs
+        (and therefore the shift size) is controlled by ``max_legs``.
+        """
+        mode = (mode or "collect").lower()
+        if mode not in ("collect", "both", "deploy"):
+            mode = "collect"
+        cap = max(1, int(vehicle_capacity))
+        stock_requested = int(warehouse_stock if warehouse_stock is not None else 0)
+        if initial_warehouse_stock is not None and warehouse_stock in (None, 0):
+            stock_requested = int(initial_warehouse_stock)
+        pool = max(0, stock_requested)
+        max_legs = max(1, int(max_legs))
+
+        # 1. Harvest in-field pickup candidates (outside depots)
+        all_bikes = (await db.execute(select(Bike))).scalars().all()
+        pickups = []
         for b in all_bikes:
-            lat = b.last_lat
-            lng = b.last_lng
+            lat, lng = b.last_lat, b.last_lng
             if not lat or not lng or b.is_in_rental:
                 continue
-
             is_low_batt = (b.battery_pct or 0) < 20
             is_defective = b.service_state_code in ["COLLECT", "SERVICE_WORKSHOP", "SERVICE_EXTERNAL", "SERVICE_ON_SITE"]
             is_hold = (
@@ -94,11 +108,9 @@ class ShiftDispatchOptimizer:
                 or b.dock_status == "ADMIN_DOCKED"
                 or (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED"
             )
-
-            # GEOFENCE CHECK: Include bikes only if NOT physically inside depot
             if (is_low_batt or is_defective or is_hold) and not cls.is_inside_depot(lat, lng):
                 action = "INSPECT_ON_SITE" if (b.service_state_code == "SERVICE_ON_SITE" and not is_low_batt) else "COLLECT_TO_VAN"
-                pickup_targets.append({
+                pickups.append({
                     "bike_id": b.id,
                     "bike_name": b.name,
                     "lat": lat,
@@ -106,121 +118,157 @@ class ShiftDispatchOptimizer:
                     "battery": b.battery_pct or 0,
                     "reason": b.service_state_code if not is_low_batt else "LOW_BATTERY (<20%)",
                     "action": action,
-                    "station_id": b.station_id
                 })
 
-        # 2. Identify High-Deficit Replenishment Stations
-        stations_res = await db.execute(select(Station))
-        stations = stations_res.scalars().all()
-        dropoff_targets = []
-
+        # 2. Deficit stations (deploy targets)
+        stations = (await db.execute(select(Station))).scalars().all()
+        dropoffs = []
         for s in stations:
             if not s.lat or not s.lng or (s.total_docks or 0) == 0:
                 continue
-
             occupied = s.last_human_audit_count or (s.total_docks * 0.4)
             ideal_stock = math.floor(s.total_docks * 0.65)
             deficit = int(ideal_stock - occupied)
-
             if deficit >= 3:
-                dropoff_targets.append({
-                    "station_id": s.id,
-                    "name": s.name,
-                    "lat": s.lat,
-                    "lng": s.lng,
-                    "deficit": deficit,
-                    "action": "DEPLOY_STOCK"
+                dropoffs.append({
+                    "station_id": s.id, "name": s.name, "lat": s.lat, "lng": s.lng,
+                    "deficit": deficit, "action": "DEPLOY_STOCK",
                 })
 
-        # 3. Greedy Nearest Neighbor TSP with Lift & Volume Constraints
-        current_lat = start_lat
-        current_lng = start_lng
-        current_van_cargo = min(initial_warehouse_stock, vehicle_capacity)
-        total_lifts = 0
+        manifest: List[Dict[str, Any]] = []
+        legs: List[Dict[str, Any]] = []
+        cur_lat, cur_lng = start_lat, start_lng
+        lifts = 0
+        deposited = 0
+        loaded_total = 0
+        leg_no = 0
 
-        manifest = []
-        unvisited_pickups = list(pickup_targets)
-        unvisited_drops = list(dropoff_targets)
+        def add_step(kind, target, details, cargo_after, extra=None):
+            manifest.append({
+                "step": len(manifest) + 1,
+                "leg": leg_no,
+                "type": kind,
+                "target": target,
+                "details": details,
+                "lat": cur_lat,
+                "lng": cur_lng,
+                "van_cargo": f"{cargo_after}/{cap}",
+                "cargo_after": cargo_after,
+                "capacity": cap,
+                "total_lifts": lifts,
+                **(extra or {}),
+            })
 
-        while (len(unvisited_pickups) > 0 or len(unvisited_drops) > 0) and total_lifts < max_lifts:
-            can_pickup = (current_van_cargo < vehicle_capacity) and len(unvisited_pickups) > 0
-            can_drop = (current_van_cargo > 0) and len(unvisited_drops) > 0
+        def nearest(targets):
+            best, best_d = None, float("inf")
+            for t in targets:
+                d = cls._haversine(cur_lat, cur_lng, t["lat"], t["lng"])
+                if d < best_d:
+                    best, best_d = t, d
+            return best
 
-            next_stop = None
-            next_type = None
-            min_dist = float("inf")
+        def collect_bike(t, cargo):
+            nonlocal cur_lat, cur_lng, lifts
+            cur_lat, cur_lng = t["lat"], t["lng"]
+            if t["action"] == "COLLECT_TO_VAN":
+                cargo += 1
+                lifts += 1
+            add_step(t["action"], f"Bike {t['bike_name']}",
+                     f"{t['reason']} • Battery: {t['battery']}%", cargo,
+                     {"bike_name": t["bike_name"], "bike_id": t["bike_id"]})
+            return cargo
 
-            if can_pickup:
-                for p in unvisited_pickups:
-                    d = cls._haversine(current_lat, current_lng, p["lat"], p["lng"])
-                    if d < min_dist:
-                        min_dist = d
-                        next_stop = p
-                        next_type = "PICKUP"
+        # nearest-first collection within a leg
+        def run_collect_leg_nearest():
+            cargo = 0
+            while pickups and cargo < cap:
+                t = nearest(pickups)
+                pickups.remove(t)
+                cargo = collect_bike(t, cargo)
+            return cargo
 
-            if can_drop and (not next_stop or min_dist > 1.8 or current_van_cargo >= (vehicle_capacity - 2)):
-                for dr in unvisited_drops:
-                    d = cls._haversine(current_lat, current_lng, dr["lat"], dr["lng"])
-                    if d < min_dist:
-                        min_dist = d
-                        next_stop = dr
-                        next_type = "DROPOFF"
+        def run_deploy_leg(load):
+            nonlocal cur_lat, cur_lng, lifts
+            cargo = load
+            while cargo > 0 and dropoffs:
+                t = nearest(dropoffs)
+                deliver = min(cargo, t["deficit"])
+                if deliver <= 0:
+                    dropoffs.remove(t)
+                    continue
+                cur_lat, cur_lng = t["lat"], t["lng"]
+                t["deficit"] -= deliver
+                lifts += deliver
+                add_step("DEPLOY_STOCK", f"Station #{t['station_id']}: {t['name']}",
+                         f"Deploy {deliver} rentable bikes (Deficit left: {max(0, t['deficit'])})",
+                         cargo - deliver,
+                         {"station_id": t["station_id"], "station_name": t["name"],
+                          "deploy_count": deliver, "deficit": max(0, t["deficit"])})
+                cargo -= deliver
+                if t["deficit"] <= 0:
+                    dropoffs.remove(t)
+            return cargo
 
-            if not next_stop:
+        plan = {"collect": ["COLLECT"], "deploy": ["DEPLOY"], "both": ["COLLECT", "DEPLOY"]}[mode]
+        plan_i = 0
+        guard = max_legs * len(plan) + 4
+        while guard > 0 and leg_no < max_legs:
+            guard -= 1
+            if not pickups and not (dropoffs and pool > 0):
                 break
+            kind = plan[plan_i % len(plan)]
+            plan_i += 1
 
-            if next_type == "PICKUP":
-                unvisited_pickups.remove(next_stop)
-                current_lat = next_stop["lat"]
-                current_lng = next_stop["lng"]
-
-                if next_stop["action"] == "COLLECT_TO_VAN":
-                    current_van_cargo += 1
-                    total_lifts += 1
-
-                manifest.append({
-                    "step": len(manifest) + 1,
-                    "type": next_stop["action"],
-                    "target": f"Bike {next_stop['bike_name']}",
-                    "bike_name": next_stop["bike_name"],
-                    "details": f"{next_stop['reason']} • Battery: {next_stop['battery']}%",
-                    "lat": current_lat,
-                    "lng": current_lng,
-                    "van_cargo": f"{current_van_cargo}/{vehicle_capacity}",
-                    "total_lifts": total_lifts
-                })
+            if kind == "COLLECT":
+                if not pickups:
+                    continue
+                leg_no += 1
+                cur_lat, cur_lng = start_lat, start_lng
+                cargo = run_collect_leg_nearest()
+                if cargo > 0:
+                    cur_lat, cur_lng = start_lat, start_lng
+                    deposited += cargo
+                    add_step("WAREHOUSE", "Return to warehouse",
+                             f"Drop {cargo} collected bikes — van emptied for the next leg", 0,
+                             {"warehouse_action": "DEPOSIT", "deposit_count": cargo})
+                    legs.append({"leg": leg_no, "kind": "COLLECT", "loaded": 0, "deposited": cargo})
             else:
-                unvisited_drops.remove(next_stop)
-                current_lat = next_stop["lat"]
-                current_lng = next_stop["lng"]
-
-                drop_count = min(current_van_cargo, next_stop["deficit"], 5)
-                current_van_cargo -= drop_count
-                total_lifts += drop_count
-
-                manifest.append({
-                    "step": len(manifest) + 1,
-                    "type": "DEPLOY_STOCK",
-                    "target": f"Station #{next_stop['station_id']}: {next_stop['name']}",
-                    "station_id": next_stop["station_id"],
-                    "station_name": next_stop["name"],
-                    "deploy_count": drop_count,
-                    "deficit": next_stop["deficit"],
-                    "details": f"Deploy {drop_count} rentable bikes (Deficit: {next_stop['deficit']})",
-                    "lat": current_lat,
-                    "lng": current_lng,
-                    "van_cargo": f"{current_van_cargo}/{vehicle_capacity}",
-                    "total_lifts": total_lifts
-                })
+                if not dropoffs or pool <= 0:
+                    continue
+                leg_no += 1
+                cur_lat, cur_lng = start_lat, start_lng
+                load = min(cap, pool)
+                pool -= load
+                loaded_total += load
+                add_step("WAREHOUSE", "Load at warehouse",
+                         f"Load {load} rentable bikes (warehouse stock left: {pool})", load,
+                         {"warehouse_action": "LOAD", "load_count": load})
+                cargo = run_deploy_leg(load)
+                legs.append({"leg": leg_no, "kind": "DEPLOY", "loaded": load, "deposited": 0})
+                if cargo > 0:
+                    cur_lat, cur_lng = start_lat, start_lng
+                    add_step("WAREHOUSE", "Return to warehouse",
+                             f"Return {cargo} undeployed bikes to the warehouse", 0,
+                             {"warehouse_action": "DEPOSIT", "deposit_count": cargo, "note": "undeployed"})
 
         return {
             "associate_name": associate_name,
             "vehicle_type": vehicle_type,
+            "mode": mode,
+            "capacity": cap,
+            "warehouse_stock_requested": stock_requested,
+            "warehouse_stock_remaining": pool,
+            "stock_clamped": bool(stock_requested > cap),
             "total_stops": len(manifest),
-            "total_lifts": total_lifts,
-            "max_lift_ceiling": max_lifts,
-            "final_van_cargo": current_van_cargo,
-            "manifest": manifest
+            "total_lifts": lifts,
+            "deposited_total": deposited,
+            "loaded_total": loaded_total,
+            "legs": legs,
+            "manifest": manifest,
+            "remaining_pickups": len(pickups),
+            "remaining_dropoffs": len(dropoffs),
+            "truncated": bool(pickups or (dropoffs and pool > 0)),
+            "max_legs": max_legs,
         }
 
     @staticmethod

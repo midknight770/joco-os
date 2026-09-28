@@ -12,20 +12,40 @@ import TripWatchDrawer from "./components/TripWatchDrawer.jsx";
 import UserDrawer from "./components/UserDrawer.jsx";
 import OpsIntel from "./components/OpsIntel.jsx";
 import StatusRail from "./components/StatusRail.jsx";
+import DocksDrawer from "./components/DocksDrawer.jsx";
+import ServiceExternalDrawer from "./components/ServiceExternalDrawer.jsx";
+import {
+  Activity,
+  Bike,
+  Brain,
+  Map as MapIcon,
+  MapPin,
+  PanelRight,
+  RefreshCw,
+  Rocket,
+  TriangleAlert,
+  Users as UsersIcon,
+  Zap,
+} from "lucide-react";
 import { formatWhen } from "./utils/geo.js";
 
 const API_BASE = "/api/v1";
 
-const adminDockFilterBtn = (active) => ({
-  padding: "5px 10px",
-  borderRadius: "8px",
-  border: `1px solid ${active ? "#d14d41" : "rgba(206, 205, 195,0.1)"}`,
-  backgroundColor: active ? "rgba(209, 77, 65,0.15)" : "transparent",
-  color: active ? "#d14d41" : "#9b9587",
-  fontSize: "11px",
-  fontWeight: 700,
-  cursor: "pointer",
-});
+const ADMIN_DOCK_COLS = "86px 124px 148px 72px 76px 158px 88px 1fr 84px";
+
+const SERVICE_STATE_COLORS = {
+  FUNCTIONAL: "var(--jo-success-bright)",
+  COLLECT: "var(--jo-danger-bright)",
+  INSPECT: "var(--jo-info-bright)",
+  SERVICE_ON_SITE: "var(--jo-warning)",
+  SERVICE_EXTERNAL: "var(--jo-purple)",
+  SERVICE_WORKSHOP: "var(--jo-purple)",
+  WAITING_FOR_PARTS: "var(--jo-muted)",
+  WAITING_FOR_ASSESSMENT: "var(--jo-muted)",
+  LOST: "var(--jo-danger-bright)",
+  RETIRED: "var(--jo-faint)",
+  DEFLEETED: "var(--jo-faint)",
+};
 
 const fmtDur = (mins) => {
   if (mins == null) return "—";
@@ -50,6 +70,7 @@ export default function App() {
   const [rentalsFeed, setRentalsFeed] = useState(null);
   const [rentalStatusFilter, setRentalStatusFilter] = useState("all");
   const [adminDockFilter, setAdminDockFilter] = useState("all");
+  const [expandedAdminDock, setExpandedAdminDock] = useState(null);
   const misplacedOnlyCount = useMemo(
     () => misplacedBikes.filter((m) => m.misplaced).length,
     [misplacedBikes]
@@ -134,8 +155,9 @@ export default function App() {
   const [dispatchParams, setDispatchParams] = useState({
     vehicle_type: "UHAUL",
     associate_name: "Risheet",
-    warehouse_functional_stock: 15,
-    custom_max_lifts: 30,
+    mode: "collect",
+    warehouse_stock: 0,
+    max_legs: 4,
   });
 
   const [loading, setLoading] = useState(true);
@@ -146,6 +168,8 @@ export default function App() {
   const [usersFeed, setUsersFeed] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
   const [railOpen, setRailOpen] = useState(true);
+  const [showDocksDrawer, setShowDocksDrawer] = useState(false);
+  const [showServiceExternalDrawer, setShowServiceExternalDrawer] = useState(false);
   const [userSearch, setUserSearch] = useState("");
   const [userStatusFilter, setUserStatusFilter] = useState("all");
   const [userLimit, setUserLimit] = useState(50);
@@ -362,8 +386,9 @@ export default function App() {
           associate_name: dispatchParams.associate_name,
           start_lat: 40.7525,
           start_lng: -73.9965,
-          initial_warehouse_stock: Number(dispatchParams.warehouse_functional_stock),
-          custom_max_lifts: Number(dispatchParams.custom_max_lifts || 30),
+          mode: dispatchParams.mode || "collect",
+          warehouse_stock: Number(dispatchParams.warehouse_stock || 0),
+          max_legs: Number(dispatchParams.max_legs || 4),
         }),
       });
       const data = await res.json();
@@ -532,199 +557,61 @@ export default function App() {
           </div>
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            backgroundColor: "#282726",
-            padding: "3px",
-            borderRadius: "12px",
-            border: "1px solid rgba(206, 205, 195,0.06)",
-            gap: "4px",
-          }}
-        >
-          <button
-            onClick={() => setActiveTab("map")}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "9px",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-              border: "none",
-              backgroundColor: activeTab === "map" ? "#edb449" : "transparent",
-              color: activeTab === "map" ? "#000000" : "#9b9587",
-            }}
-          >
-            🗺️ Live Map
-          </button>
-          <button
-            onClick={() => setActiveTab("stations")}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "9px",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-              border: "none",
-              backgroundColor: activeTab === "stations" ? "#edb449" : "transparent",
-              color: activeTab === "stations" ? "#000000" : "#9b9587",
-            }}
-          >
-            ⚡ Stations ({stations.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("fleet")}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "9px",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-              border: "none",
-              backgroundColor: activeTab === "fleet" ? "#edb449" : "transparent",
-              color: activeTab === "fleet" ? "#000000" : "#9b9587",
-            }}
-          >
-            🚲 Fleet ({vehicles.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("rentals")}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "9px",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-              border: "none",
-              backgroundColor: activeTab === "rentals" ? "#edb449" : "transparent",
-              color: activeTab === "rentals" ? "#000000" : "#9b9587",
-            }}
-          >
-            🔄 Rentals ({rentalsFeed?.active_count ?? 0} live)
-          </button>
-          <button
-            onClick={() => setActiveTab("misplaced")}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "9px",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-              border: "none",
-              backgroundColor: activeTab === "misplaced" ? "#edb449" : "transparent",
-              color: activeTab === "misplaced" ? "#000000" : "#9b9587",
-            }}
-          >
-            📍 Admin Dock ({misplacedBikes.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("users")}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "9px",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-              border: "none",
-              backgroundColor: activeTab === "users" ? "#edb449" : "transparent",
-              color: activeTab === "users" ? "#000000" : "#9b9587",
-            }}
-          >
-            👥 Users ({usersFeed?.synced_total ?? 0})
-          </button>
-          <button
-            onClick={() => setActiveTab("intel")}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "9px",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-              border: "none",
-              backgroundColor: activeTab === "intel" ? "#edb449" : "transparent",
-              color: activeTab === "intel" ? "#000000" : "#9b9587",
-            }}
-          >
-            🧠 Ops Intel
-          </button>
-        </div>
+        <nav className="jo-nav">
+          {[
+            ["map", MapIcon, "Live Map", null],
+            ["stations", Zap, "Stations", stations.length],
+            ["fleet", Bike, "Fleet", vehicles.length],
+            ["rentals", Activity, "Rentals", rentalsFeed?.active_count],
+            ["misplaced", MapPin, "Admin Dock", misplacedBikes.length],
+            ["users", UsersIcon, "Users", usersFeed?.synced_total],
+            ["intel", Brain, "Ops Intel", null],
+          ].map(([key, Icon, label, count]) => (
+            <button
+              key={key}
+              className="jo-nav-item"
+              data-active={activeTab === key}
+              title={label}
+              onClick={() => setActiveTab(key)}
+            >
+              <span className="jo-nav-icon"><Icon size={15} strokeWidth={1.75} /></span>
+              {activeTab === key && <span>{label}</span>}
+              {count != null && <span className="jo-nav-count">{count}</span>}
+            </button>
+          ))}
+        </nav>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
           <button
+            className="jo-action"
+            data-danger={activeDiscrepancies.length > 0}
+            title="Discrepancies / safety holds"
             onClick={() => setShowDiscrepancyDrawer(true)}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "10px",
-              backgroundColor:
-                activeDiscrepancies.length > 0
-                  ? "rgba(218, 112, 44, 0.2)"
-                  : "rgba(206, 205, 195,0.05)",
-              border:
-                activeDiscrepancies.length > 0
-                  ? "1px solid #da702c"
-                  : "1px solid rgba(206, 205, 195,0.1)",
-              color: activeDiscrepancies.length > 0 ? "#da702c" : "#9b9587",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-            }}
           >
-            ⚠️ {activeDiscrepancies.length} Alerts
+            <TriangleAlert size={14} strokeWidth={1.75} />
+            {activeDiscrepancies.length}
           </button>
-
           <button
+            className="jo-action"
+            title="Dispatch optimizer"
             onClick={() => {
               setShowRouteModal(true);
               handleGenerateRoute();
             }}
-            style={{
-              padding: "7px 14px",
-              borderRadius: "10px",
-              backgroundColor: "rgba(237, 180, 73,0.15)",
-              border: "1px solid #edb449",
-              color: "#edb449",
-              cursor: "pointer",
-              fontSize: "11px",
-              fontWeight: 600,
-            }}
           >
-            🚀 Dispatch Optimizer (30 Lifts)
+            <Rocket size={14} strokeWidth={1.75} />
+            Route
           </button>
-
-          <button
-            onClick={fetchData}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "10px",
-              backgroundColor: "#282726",
-              border: "1px solid rgba(206, 205, 195,0.1)",
-              color: "#FFFFFF",
-              cursor: "pointer",
-              fontSize: "11px",
-              fontWeight: 600,
-            }}
-          >
-            🔄 Refresh
+          <button className="jo-action" title="Refresh data" onClick={fetchData}>
+            <RefreshCw size={14} strokeWidth={1.75} />
           </button>
           <button
-            onClick={() => setRailOpen((o) => !o)}
+            className="jo-action"
+            data-active={railOpen}
             title="Toggle telemetry panel"
-            style={{
-              padding: "7px 12px",
-              borderRadius: "10px",
-              backgroundColor: railOpen ? "rgba(237, 180, 73,0.12)" : "#282726",
-              border: railOpen ? "1px solid #edb449" : "1px solid rgba(206, 205, 195,0.1)",
-              color: railOpen ? "#edb449" : "#FFFFFF",
-              cursor: "pointer",
-              fontSize: "11px",
-              fontWeight: 600,
-            }}
+            onClick={() => setRailOpen((o) => !o)}
           >
-            📊 Panel
+            <PanelRight size={14} strokeWidth={1.75} />
           </button>
         </div>
       </header>
@@ -754,8 +641,9 @@ export default function App() {
           {
             label: "Hardware Docks",
             value: totalOccupied + " / " + totalDocks,
-            sub: Math.round((totalOccupied / (totalDocks || 1)) * 100) + "% occupied",
-            onClick: null,
+            sub: Math.round((totalOccupied / (totalDocks || 1)) * 100) + "% occupied · dock telemetry →",
+            subColor: "var(--jo-primary)",
+            onClick: () => setShowDocksDrawer(true),
             badge: null,
           },
           {
@@ -797,8 +685,9 @@ export default function App() {
           {
             label: "Mechanic Pins",
             value: pinnedCount + " Units",
-            sub: functionalCount + " functional",
-            onClick: null,
+            sub: functionalCount + " functional · service external →",
+            subColor: "var(--jo-purple)",
+            onClick: () => setShowServiceExternalDrawer(true),
             badge: "Shielded",
             badgeColor: "var(--jo-success-bright)",
           },
@@ -1642,146 +1531,155 @@ export default function App() {
               overflowY: "auto",
               display: "flex",
               flexDirection: "column",
-              gap: "16px",
-              padding: "18px 24px",
+              gap: "12px",
+              padding: "16px 20px",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-              <h2
-                style={{
-                  fontSize: "16px",
-                  fontWeight: 600,
-                  margin: 0,
-                  color: "#d14d41",
-                }}
-              >
-                📍 Admin-Docked Bikes ({adminDockFilter === "all" ? misplacedBikes.length : misplacedOnlyCount})
-              </h2>
-              <div style={{ display: "flex", gap: "4px", backgroundColor: "#1c1b1a", borderRadius: "10px", padding: "3px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <MapPin size={16} strokeWidth={1.75} color="var(--jo-danger-bright)" />
+              <h2 className="jo-heading" style={{ fontSize: "15px", margin: 0 }}>Admin-Docked Bikes</h2>
+              <span className="jo-mono" style={{ fontSize: "12px", color: "var(--jo-subtle)" }}>
+                {(adminDockFilter === "all" ? misplacedBikes.length : misplacedOnlyCount)}
+              </span>
+              <div style={{ display: "flex", gap: "6px", marginLeft: "auto" }}>
                 <button
+                  className="jo-chip"
+                  data-active={adminDockFilter === "all"}
                   onClick={() => setAdminDockFilter("all")}
-                  style={adminDockFilterBtn(adminDockFilter === "all")}
                 >
-                  All admin docked ({misplacedBikes.length})
+                  All admin docked <span style={{ color: "var(--jo-faint)" }}>{misplacedBikes.length}</span>
                 </button>
                 <button
+                  className="jo-chip"
+                  data-active={adminDockFilter === "misplaced"}
                   onClick={() => setAdminDockFilter("misplaced")}
-                  style={adminDockFilterBtn(adminDockFilter === "misplaced")}
                 >
-                  No station ({misplacedOnlyCount})
+                  No station <span style={{ color: "var(--jo-faint)" }}>{misplacedOnlyCount}</span>
                 </button>
               </div>
             </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
-                gap: "16px",
-              }}
-            >
-              {(adminDockFilter === "all" ? misplacedBikes : misplacedBikes.filter((m) => m.misplaced)).map((m) => (
-                <div
-                  key={m.bike_name}
-                  style={{
-                    borderRadius: "12px",
-                    backgroundColor: "#1c1b1a",
-                    padding: "18px",
-                    border: m.misplaced ? "1px solid rgba(209, 77, 65,0.35)" : "1px solid rgba(206, 205, 195,0.08)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "10px",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    }}
-                  >
-                    <span
+
+            <div className="jo-panel" style={{ overflow: "hidden" }}>
+              <div
+                className="jo-thead"
+                style={{
+                  gridTemplateColumns: ADMIN_DOCK_COLS,
+                  padding: "9px 12px",
+                  background: "var(--jo-surface-2)",
+                }}
+              >
+                <span>Bike</span>
+                <span>Dock status</span>
+                <span>Service state</span>
+                <span>Battery</span>
+                <span>Lock</span>
+                <span>Last seen</span>
+                <span>Odometer</span>
+                <span>Nearest station</span>
+                <span />
+              </div>
+
+              {(adminDockFilter === "all" ? misplacedBikes : misplacedBikes.filter((m) => m.misplaced)).map((m) => {
+                const batt = m.battery_pct ?? 0;
+                const open = expandedAdminDock === m.bike_name;
+                const sc = SERVICE_STATE_COLORS[m.service_state_code] || "var(--jo-muted)";
+                return (
+                  <div key={m.bike_name}>
+                    <div
+                      className="jo-row"
+                      onClick={() => setExpandedAdminDock(open ? null : m.bike_name)}
                       style={{
-                        fontSize: "16px",
-                        fontWeight: 700,
-                        color: "#FFFFFF",
+                        gridTemplateColumns: ADMIN_DOCK_COLS,
+                        border: "none",
+                        borderTop: "1px solid var(--jo-border)",
+                        borderRadius: 0,
+                        background: open ? "var(--jo-surface-2)" : "transparent",
+                        cursor: "pointer",
                       }}
                     >
-                      {m.bike_name}
-                    </span>
-                    <div style={{ display: "flex", gap: "5px" }}>
-                      {m.misplaced && (
+                      <span className="jo-mono" style={{ color: "var(--jo-fg-strong)", fontSize: "12px" }}>
+                        {m.bike_name}
+                      </span>
+                      <span style={{ justifySelf: "start" }}>
                         <span
-                          style={{
-                            padding: "2px 8px",
-                            fontSize: "9px",
-                            fontWeight: 600,
-                            borderRadius: "999px",
-                            backgroundColor: "rgba(209, 77, 65,0.15)",
-                            color: "#d14d41",
-                          }}
+                          className="jo-badge"
+                          style={
+                            m.misplaced
+                              ? { color: "var(--jo-warning)", background: "rgba(218, 112, 44, 0.14)" }
+                              : undefined
+                          }
                         >
-                          No station
+                          {m.misplaced ? "No station" : "Admin docked"}
                         </span>
-                      )}
+                      </span>
+                      <span style={{ justifySelf: "start" }}>
+                        <span className="jo-badge" style={{ color: sc }}>{m.service_state_code || "—"}</span>
+                      </span>
+                      <span
+                        className="jo-mono"
+                        style={{ fontSize: "11px", color: batt < 20 ? "var(--jo-danger-bright)" : "var(--jo-muted)" }}
+                      >
+                        {batt}%
+                      </span>
+                      <span style={{ fontSize: "11px", color: "var(--jo-subtle)" }}>
+                        {m.lock_state === "UNLOCKED" ? "Unlocked" : "Locked"}
+                      </span>
+                      <span style={{ fontSize: "11px", color: "var(--jo-subtle)", whiteSpace: "nowrap" }}>
+                        {m.is_online === false ? "Offline" : "Online"}
+                        {m.last_online ? ` · ${formatWhen(m.last_online)}` : ""}
+                      </span>
+                      <span className="jo-mono" style={{ fontSize: "11px", color: "var(--jo-muted)" }}>
+                        {Math.round(m.odometer_km || 0)} km
+                      </span>
                       <span
                         style={{
-                          padding: "2px 8px",
-                          fontSize: "9px",
-                          fontWeight: 600,
-                          borderRadius: "999px",
-                          backgroundColor: "rgba(218, 112, 44,0.1)",
-                          color: "#da702c",
+                          fontSize: "11px",
+                          color: "var(--jo-muted)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        {m.legacy_dock_status || m.classification}
+                        {(m.station_id ? `Station #${m.station_id}` : m.nearest_station_name) || "Unknown"}{" "}
+                        <span style={{ color: "var(--jo-primary)" }}>
+                          {Math.round(m.distance_to_station_meters || 0)}m
+                        </span>
                       </span>
+                      <button
+                        className="jo-btn jo-btn-ghost"
+                        style={{ padding: "3px 8px", fontSize: "10px", justifySelf: "end" }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const v = vehicles.find((x) => x.id === m.bike_id);
+                          if (v) setSelectedVehicle(v);
+                        }}
+                      >
+                        Telemetry
+                      </button>
                     </div>
-                  </div>
-                  <div style={{ fontSize: "12px", color: "#9b9587" }}>
-                    <span>Address: </span>
-                    <strong style={{ color: "#FFFFFF" }}>
-                      {m.address || "—"}
-                    </strong>
-                  </div>
-                  <div style={{ display: "flex", gap: "16px", fontSize: "12px", color: "#9b9587", flexWrap: "wrap" }}>
-                    <span>
-                      Battery:{" "}
-                      <strong style={{ color: (m.battery_pct || 0) < 20 ? "#d14d41" : "#879a39" }}>
-                        {m.battery_pct}%
-                      </strong>
-                    </span>
-                    <span>
-                      State:{" "}
-                      <strong style={{ color: "#cecdc3" }}>{m.service_state_code || "—"}</strong>
-                    </span>
-                    <span>
-                      {m.lock_state === "UNLOCKED" ? "🔓 Unlocked" : "🔒 Locked"}
-                    </span>
-                    <span>
-                      {m.is_online === false ? "Offline" : "Online"}
-                      {m.last_online
-                        ? ` · ${new Date(m.last_online).toLocaleString()}`
-                        : ""}
-                    </span>
-                    {m.odometer_km != null && (
-                      <span>
-                        Odometer:{" "}
-                        <strong style={{ color: "#cecdc3" }}>{Math.round(m.odometer_km)} km</strong>
-                      </span>
+                    {open && (
+                      <div style={{ padding: "4px 16px 12px", background: "var(--jo-surface-2)", borderTop: "1px solid var(--jo-border)" }}>
+                        {[
+                          ["Address", m.address || "—"],
+                          ["Battery", `${batt}%`],
+                          ["Service state", m.service_state_code || "—"],
+                          ["Immovilizer", m.lock_state === "UNLOCKED" ? "Unlocked" : "Locked"],
+                          ["Last online", m.last_online ? formatWhen(m.last_online) : "—"],
+                          ["Odometer", `${Math.round(m.odometer_km || 0)} km`],
+                          ["Nearest station", (m.station_id ? `Station #${m.station_id}` : m.nearest_station_name) || "Unknown"],
+                          ["Distance to station", `${Math.round(m.distance_to_station_meters || 0)} m`],
+                          ["Classification", m.classification || "—"],
+                        ].map(([k, v]) => (
+                          <div className="jo-kv" key={k}>
+                            <span className="jo-k">{k}</span>
+                            <span className="jo-v">{v}</span>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
-                  <div style={{ fontSize: "12px", color: "#9b9587" }}>
-                    <span>Nearest Station: </span>
-                    <strong style={{ color: "#FFFFFF" }}>
-                      {m.station_id ? `Station #${m.station_id}` : (m.nearest_station_name || "Unknown")}
-                    </strong>
-                    <span> · </span>
-                    <strong style={{ color: "#edb449" }}>
-                      {Math.round(m.distance_to_station_meters || 0)} m
-                    </strong>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -2089,6 +1987,27 @@ export default function App() {
           const v = vehicles.find((x) => x.id === bikeId);
           if (v) setSelectedVehicle(v);
           setShowTripWatchDrawer(false);
+        }}
+      />
+
+      <DocksDrawer
+        isOpen={showDocksDrawer}
+        onClose={() => setShowDocksDrawer(false)}
+        onSelectStation={(stationId) => {
+          const st = stations.find((s) => (s.station_id || s.id) === stationId);
+          if (st) setSelectedStation(st);
+          setShowDocksDrawer(false);
+        }}
+      />
+
+      <ServiceExternalDrawer
+        isOpen={showServiceExternalDrawer}
+        onClose={() => setShowServiceExternalDrawer(false)}
+        bikes={vehicles}
+        onSelectBike={(bikeId) => {
+          const v = vehicles.find((x) => x.id === bikeId);
+          if (v) setSelectedVehicle(v);
+          setShowServiceExternalDrawer(false);
         }}
       />
 

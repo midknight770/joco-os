@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from "react";
+import { Bike, Gauge, ScrollText, ShieldCheck, TriangleAlert } from "lucide-react";
 
 const API_BASE = "/api/v1";
+
+const RENTAL_COLS = "104px minmax(150px, 1fr) 136px 110px 92px";
+const ACTIVITY_COLS = "112px 1fr 82px minmax(180px, 1.4fr)";
 
 /**
  * Parse legacy messages like:
@@ -77,6 +81,8 @@ export default function AssetTelemetryDrawer(props) {
   };
 
   const [activeTab, setActiveTab] = useState("telemetry");
+  const [expandedRental, setExpandedRental] = useState(null);
+  const [expandedActivity, setExpandedActivity] = useState(null);
 
   const [detail, setDetail] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -307,7 +313,7 @@ export default function AssetTelemetryDrawer(props) {
     }}>
       <div style={{
         width: "100%",
-        maxWidth: "500px",
+        maxWidth: "700px",
         backgroundColor: "#1c1b1a",
         borderLeft: "1px solid rgba(206, 205, 195, 0.1)",
         padding: "24px",
@@ -323,283 +329,154 @@ export default function AssetTelemetryDrawer(props) {
         <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
 
           {/* Header */}
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "1px solid rgba(206, 205, 195, 0.1)", paddingBottom: "14px" }}>
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "10px", fontWeight: 600, color: "#edb449", textTransform: "uppercase", letterSpacing: "1px" }}>
-                  Asset Telemetry
-                </span>
-                <span style={{ padding: "2px 7px", fontSize: "9px", fontWeight: 600, borderRadius: "999px", backgroundColor: "rgba(135, 154, 57,0.1)", color: "#879a39" }}>
-                  {bike.branch_name || "New York City"}
-                </span>
-                {/* 🔥 LIVE pulse indicator */}
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "9px", color: "#879a39", fontWeight: 600 }}>
-                  <span style={{
-                    display: "inline-block",
-                    width: "6px",
-                    height: "6px",
-                    borderRadius: "50%",
-                    backgroundColor: "#879a39",
-                    animation: "pulse 2s ease-in-out infinite"
-                  }} />
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "1px solid var(--jo-border)", paddingBottom: "12px", gap: "12px" }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "7px", flexWrap: "wrap" }}>
+                <span className="jo-label" style={{ color: "var(--jo-primary)" }}>Asset telemetry</span>
+                <span className="jo-badge">{bike.branch_name || "New York City"}</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10px", color: "var(--jo-success-bright)", fontWeight: 600 }}>
+                  <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: "var(--jo-success)", animation: "pulse 2s ease-in-out infinite" }} />
                   LIVE
                 </span>
               </div>
-
-              <h2 style={{ fontSize: "22px", fontWeight: 700, color: "#FFFFFF", margin: "4px 0 0 0", letterSpacing: "-0.5px" }}>
+              <h2 className="jo-mono" style={{ fontSize: "20px", fontWeight: 600, color: "var(--jo-fg-strong)", margin: "6px 0 0 0", letterSpacing: "0.02em" }}>
                 {bike.name || `Bike #${bike.id}`}
               </h2>
-
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "#9b9587", marginTop: "3px" }}>
-                <span>ID: #{bike.id}</span>
-                {bike.vin && (
-                  <>
-                    <span>•</span>
-                    <span style={{ fontFamily: "var(--jo-font-mono)", color: "#cecdc3" }}>{bike.vin}</span>
-                  </>
-                )}
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "var(--jo-faint)", marginTop: "3px" }}>
+                <span>#{bike.id}</span>
+                {bike.vin && (<><span>·</span><span className="jo-mono" style={{ color: "var(--jo-muted)" }}>{bike.vin}</span></>)}
               </div>
             </div>
-
-            <div style={{ display: "flex", gap: "6px" }}>
-              <button
-                onClick={runVerify}
-                disabled={verifying}
-                style={{ background: "#282726", border: "1px solid rgba(135, 154, 57,0.3)", color: "#879a39", borderRadius: "8px", padding: "6px 10px", cursor: "pointer", fontSize: "10px", fontWeight: 600 }}
-              >
-                {verifying ? "…" : "✓ Verify"}
+            <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+              <button className="jo-btn jo-btn-ghost" onClick={runVerify} disabled={verifying} style={{ fontSize: "10px" }}>
+                <ShieldCheck size={12} strokeWidth={1.75} />
+                {verifying ? "Verifying…" : "Verify"}
               </button>
-              <button
-                onClick={onClose}
-                style={{ background: "#282726", border: "1px solid rgba(206, 205, 195,0.1)", color: "#FFFFFF", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}
-              >
-                ✕
-              </button>
+              <button className="jo-btn jo-btn-ghost" onClick={onClose}>✕</button>
             </div>
           </div>
 
-          {/* Quick Status Pills */}
+          {/* Quick status */}
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: 600, backgroundColor: isAvailable ? "rgba(135, 154, 57,0.15)" : "rgba(209, 77, 65,0.15)", color: isAvailable ? "#879a39" : "#d14d41" }}>
-              ● {isAvailable ? "Available" : "Unavailable"}
+            <span className="jo-badge" style={{ color: isAvailable ? "var(--jo-success-bright)" : "var(--jo-danger-bright)" }}>
+              {isAvailable ? "Available" : "Unavailable"}
             </span>
-            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: 600, backgroundColor: "rgba(0,180,216,0.15)", color: "#00B4D8" }}>
-              {bike.service_state_code}
+            <span className="jo-badge" style={{ color: "var(--jo-info-bright)" }}>{bike.service_state_code}</span>
+            <span className="jo-badge" style={{ color: isOnline ? "var(--jo-success-bright)" : "var(--jo-danger-bright)" }}>
+              {isOnline ? "Modem online" : "Modem offline"}
             </span>
-            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: 600, backgroundColor: isOnline ? "rgba(135, 154, 57,0.1)" : "rgba(209, 77, 65,0.1)", color: isOnline ? "#879a39" : "#d14d41" }}>
-              ● {isOnline ? "Modem Online" : "Modem Offline"}
-            </span>
-            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: 600, backgroundColor: chargingState === "CHARGING" ? "rgba(237, 180, 73,0.15)" : "rgba(206, 205, 195,0.05)", color: chargingState === "CHARGING" ? "#edb449" : "#9b9587" }}>
-              {chargingState === "CHARGING" ? "⚡ Charging" : "Not Charging"}
+            <span className="jo-badge" style={{ color: chargingState === "CHARGING" ? "var(--jo-primary)" : "var(--jo-faint)" }}>
+              {chargingState === "CHARGING" ? "Charging" : "Not charging"}
             </span>
           </div>
 
           {verify && (
-            <div style={{
-              borderRadius: "10px", padding: "10px 12px", backgroundColor: "#282726",
-              border: `1px solid ${(verify.findings || []).length ? "rgba(209, 77, 65,0.35)" : "rgba(135, 154, 57,0.35)"}`,
-              display: "flex", flexDirection: "column", gap: "6px",
-            }}>
-              <span style={{ fontSize: "10px", fontWeight: 650, color: (verify.findings || []).length ? "#d14d41" : "#879a39" }}>
+            <div className="jo-card" style={{ borderColor: (verify.findings || []).length ? "rgba(209, 77, 65, 0.35)" : "var(--jo-border)", display: "flex", flexDirection: "column", gap: "6px" }}>
+              <span style={{ fontSize: "11px", fontWeight: 600, color: (verify.findings || []).length ? "var(--jo-danger-bright)" : "var(--jo-success-bright)" }}>
                 {verify.error
                   ? `Verify failed: ${verify.error}`
                   : (verify.findings || []).length
                     ? `${verify.findings.length} mismatch(es) vs legacy · ${verify.checked} fields checked`
-                    : `✅ Matches legacy · ${verify.checked} fields checked`}
+                    : `Matches legacy · ${verify.checked} fields checked`}
               </span>
               {(verify.findings || []).map((f, i) => (
-                <span key={i} style={{ fontSize: "10px", color: "#9b9587" }}>
-                  <strong style={{ color: "#cecdc3" }}>{f.field}</strong>: {f.local_value ?? "—"} → {f.legacy_value ?? "—"}{" "}
-                  <em style={{ color: f.classification === "DRIFT" ? "#d14d41" : "#da702c" }}>{f.classification}</em>
+                <span key={i} style={{ fontSize: "10.5px", color: "var(--jo-subtle)" }}>
+                  <strong style={{ color: "var(--jo-fg)" }}>{f.field}</strong>: {f.local_value ?? "—"} → {f.legacy_value ?? "—"}{" "}
+                  <em style={{ color: f.classification === "DRIFT" ? "var(--jo-danger-bright)" : "var(--jo-warning)" }}>{f.classification}</em>
                 </span>
               ))}
             </div>
           )}
 
           {/* Tabs */}
-          <div style={{ display: "flex", backgroundColor: "#282726", padding: "3px", borderRadius: "10px", border: "1px solid rgba(206, 205, 195,0.06)", gap: "4px" }}>
-            <button
-              onClick={() => setActiveTab("telemetry")}
-              style={{
-                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: 600,
-                border: "none", cursor: "pointer",
-                backgroundColor: activeTab === "telemetry" ? "#edb449" : "transparent",
-                color: activeTab === "telemetry" ? "#000" : "#9b9587"
-              }}
-            >
-              📊 Telemetry
-            </button>
-            <button
-              onClick={() => setActiveTab("rentals")}
-              style={{
-                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: 600,
-                border: "none", cursor: "pointer",
-                backgroundColor: activeTab === "rentals" ? "#edb449" : "transparent",
-                color: activeTab === "rentals" ? "#000" : "#9b9587"
-              }}
-            >
-              🚲 Rentals
-            </button>
-            <button
-              onClick={() => setActiveTab("damages")}
-              style={{
-                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: 600,
-                border: "none", cursor: "pointer",
-                backgroundColor: activeTab === "damages" ? "#edb449" : "transparent",
-                color: activeTab === "damages" ? "#000" : "#9b9587"
-              }}
-            >
-              ⚠️ Damages
-            </button>
-            <button
-              onClick={() => setActiveTab("activity")}
-              style={{
-                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: 600,
-                border: "none", cursor: "pointer",
-                backgroundColor: activeTab === "activity" ? "#edb449" : "transparent",
-                color: activeTab === "activity" ? "#000" : "#9b9587"
-              }}
-            >
-              📜 Activity
-            </button>
+          <div style={{ display: "flex", background: "var(--jo-surface)", border: "1px solid var(--jo-border)", borderRadius: "var(--jo-radius)", padding: "3px", gap: "2px" }}>
+            {[
+              ["telemetry", Gauge, "Telemetry"],
+              ["rentals", Bike, "Rentals"],
+              ["damages", TriangleAlert, "Damages"],
+              ["activity", ScrollText, "Activity"],
+            ].map(([key, Icon, label]) => (
+              <button
+                key={key}
+                onClick={() => setActiveTab(key)}
+                style={{
+                  flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px",
+                  padding: "7px 8px", borderRadius: "7px", border: "none", cursor: "pointer",
+                  fontFamily: "inherit", fontSize: "11.5px", fontWeight: 600,
+                  background: activeTab === key ? "var(--jo-primary)" : "transparent",
+                  color: activeTab === key ? "var(--jo-primary-fg)" : "var(--jo-subtle)",
+                }}
+              >
+                <Icon size={13} strokeWidth={1.75} />
+                {label}
+              </button>
+            ))}
           </div>
 
           {/* ============ TELEMETRY TAB ============ */}
           {activeTab === "telemetry" && (
             <>
-              <div style={{ borderRadius: "10px", backgroundColor: "#282726", padding: "14px", border: "1px solid rgba(206, 205, 195, 0.05)", display: "flex", flexDirection: "column", gap: "8px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: "10px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>📍 Live GPS</span>
-                  <span style={{ fontSize: "10px", fontWeight: 600, color: "#edb449", fontFamily: "var(--jo-font-mono)" }}>{bike.dock_status}</span>
-                </div>
-                <div style={{ backgroundColor: "#100f0f", borderRadius: "10px", padding: "12px", textAlign: "center", border: "1px solid rgba(206, 205, 195,0.04)" }}>
-                  <span style={{ fontSize: "13px", fontWeight: 600, color: "#FFFFFF" }}>
-                    {bike.location_label || "NYC Geofence"}
-                  </span>
-                  <span style={{ fontSize: "11px", fontFamily: "var(--jo-font-mono)", color: "#9b9587", display: "block", marginTop: "4px" }}>
-                    {bike.coordinates ? `${bike.coordinates.lat.toFixed(5)}, ${bike.coordinates.lng.toFixed(5)}` : "Raw IoT Stream"}
-                  </span>
-                  {portId && (
-                    <span style={{ fontSize: "10px", color: "#3aa99f", display: "block", marginTop: "6px", fontFamily: "var(--jo-font-mono)" }}>
-                      🔌 Port: {portId}
-                    </span>
-                  )}
-                </div>
+              <div className="jo-card" style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                <span className="jo-label" style={{ marginBottom: "4px" }}>Live position</span>
+                <div className="jo-kv"><span className="jo-k">Location</span><span className="jo-v">{bike.location_label || "NYC geofence"}</span></div>
+                <div className="jo-kv"><span className="jo-k">Coordinates</span><span className="jo-v jo-mono">{bike.coordinates ? `${bike.coordinates.lat.toFixed(5)}, ${bike.coordinates.lng.toFixed(5)}` : "raw IoT stream"}</span></div>
+                <div className="jo-kv"><span className="jo-k">Dock status</span><span className="jo-v">{bike.dock_status}</span></div>
+                {portId && <div className="jo-kv"><span className="jo-k">Port</span><span className="jo-v jo-mono">{portId}</span></div>}
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Battery</span>
-                  <div style={{ display: "flex", alignItems: "baseline", gap: "6px", marginTop: "2px" }}>
-                    <span style={{ fontSize: "20px", fontWeight: 700, color: battColor }}>{batteryPct}%</span>
-                    <span style={{ fontSize: "10px", fontWeight: 600, color: battColor }}>
-                      {batteryPct >= 50 ? "Healthy" : batteryPct >= 20 ? "Mid" : "Critical"}
+              <div className="jo-card" style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                <div style={{ marginBottom: "6px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11.5px" }}>
+                    <span className="jo-k">Battery</span>
+                    <span className="jo-v" style={{ color: battColor }}>
+                      {batteryPct}% · {batteryPct >= 50 ? "healthy" : batteryPct >= 20 ? "mid" : "critical"}
                     </span>
                   </div>
+                  <div className="jo-meter"><i style={{ width: `${Math.max(0, Math.min(100, batteryPct))}%`, background: battColor }} /></div>
                 </div>
-
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>IoT Battery</span>
-                  <p style={{ fontSize: "18px", fontWeight: 700, color: "#edb449", margin: "2px 0 0 0" }}>
-                    {latest.iotBatteryPct ?? bike.iot_battery_pct ?? "—"}
-                    {(latest.iotBatteryPct ?? bike.iot_battery_pct) != null && (
-                      <span style={{ fontSize: "11px", color: "#9b9587", fontWeight: "normal" }}>%</span>
-                    )}
-                  </p>
-                </div>
-
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Est. Range</span>
-                  <p style={{ fontSize: "16px", fontWeight: 700, color: "#edb449", margin: "2px 0 0 0" }}>
-                    {rangeKm} <span style={{ fontSize: "11px", color: "#9b9587", fontWeight: "normal" }}>km</span>
-                  </p>
-                </div>
-
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Odometer</span>
-                  <p style={{ fontSize: "14px", fontWeight: 600, color: "#FFFFFF", margin: "2px 0 0 0" }}>
-                    {odometerKm} <span style={{ fontSize: "11px", color: "#9b9587", fontWeight: "normal" }}>km</span>
-                  </p>
-                </div>
-
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Hub Lock</span>
-                  <p style={{ fontSize: "13px", fontWeight: 700, color: hubLockState === "LOCKED" ? "#879a39" : "#FFD166", margin: "4px 0 0 0" }}>
-                    {hubLockState === "LOCKED" ? "🔒 Locked" : "🔓 Unlocked"}
-                  </p>
-                </div>
-
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Cable Lock</span>
-                  <p style={{ fontSize: "13px", fontWeight: 600, color: lockState === "LOCKED" ? "#879a39" : "#FFD166", margin: "4px 0 0 0" }}>
-                    {lockState}
-                  </p>
-                </div>
-
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Speed</span>
-                  <p style={{ fontSize: "13px", fontWeight: 600, color: "#cecdc3", margin: "4px 0 0 0" }}>
-                    {Number(latest.speed ?? bike.speed_kmh ?? 0).toFixed(1)} km/h
-                  </p>
-                </div>
-
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Customer</span>
-                  <p style={{ fontSize: "13px", fontWeight: 600, color: customerId ? "#9D4EDD" : "#9b9587", margin: "4px 0 0 0" }}>
-                    {customerId ? `#${customerId}` : "Idle / Parked"}
-                  </p>
-                </div>
+                <div className="jo-kv"><span className="jo-k">IoT battery</span><span className="jo-v jo-mono">{latest.iotBatteryPct ?? bike.iot_battery_pct ?? "—"}{(latest.iotBatteryPct ?? bike.iot_battery_pct) != null ? "%" : ""}</span></div>
+                <div className="jo-kv"><span className="jo-k">Est. range</span><span className="jo-v jo-mono">{rangeKm} km</span></div>
+                <div className="jo-kv"><span className="jo-k">Odometer</span><span className="jo-v jo-mono">{odometerKm} km</span></div>
+                <div className="jo-kv"><span className="jo-k">Hub lock</span><span className="jo-v" style={{ color: hubLockState === "LOCKED" ? "var(--jo-success-bright)" : "var(--jo-warning)" }}>{hubLockState === "LOCKED" ? "Locked" : "Unlocked"}</span></div>
+                <div className="jo-kv"><span className="jo-k">Cable lock</span><span className="jo-v" style={{ color: lockState === "LOCKED" ? "var(--jo-success-bright)" : "var(--jo-warning)" }}>{lockState}</span></div>
+                <div className="jo-kv"><span className="jo-k">Speed</span><span className="jo-v jo-mono">{Number(latest.speed ?? bike.speed_kmh ?? 0).toFixed(1)} km/h</span></div>
+                <div className="jo-kv"><span className="jo-k">Customer</span><span className="jo-v" style={{ color: customerId ? "var(--jo-purple)" : "var(--jo-faint)" }}>{customerId ? `#${customerId}` : "idle / parked"}</span></div>
               </div>
 
-              <div style={{ borderRadius: "10px", backgroundColor: "#282726", padding: "14px", border: "1px solid rgba(206, 205, 195, 0.05)", display: "flex", flexDirection: "column", gap: "10px" }}>
-                <span style={{ fontSize: "10px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>🔑 Hardware Credentials</span>
-
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: "#100f0f", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(206, 205, 195,0.04)" }}>
-                  <div>
-                    <span style={{ fontSize: "10px", color: "#9b9587", display: "block" }}>BLE Key</span>
-                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "12px", fontWeight: 600, color: "#edb449" }}>
-                      {bleKey || "Unavailable"}
-                    </span>
-                    {bleBroadcast && (
-                      <span style={{ fontSize: "10px", color: "#9b9587", display: "block", marginTop: "2px" }}>
-                        Broadcast: <span style={{ fontFamily: "var(--jo-font-mono)", color: "#cecdc3" }}>{bleBroadcast}</span>
-                      </span>
+              <div className="jo-card" style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                <span className="jo-label" style={{ marginBottom: "4px" }}>Hardware credentials</span>
+                <div className="jo-kv">
+                  <span className="jo-k">BLE key</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <span className="jo-v jo-mono" style={{ color: bleKey ? "var(--jo-primary)" : "var(--jo-faint)" }}>{bleKey || "Unavailable"}</span>
+                    {bleKey && (
+                      <button className="jo-btn jo-btn-ghost" style={{ fontSize: "10px", padding: "2px 7px" }} onClick={() => copyToClipboard(bleKey, "key")}>
+                        {copiedKey ? "Copied" : "Copy"}
+                      </button>
                     )}
-                  </div>
-                  {bleKey && (
-                    <button onClick={() => copyToClipboard(bleKey, "key")} style={{ background: "#282726", border: "1px solid rgba(206, 205, 195,0.1)", color: "#FFFFFF", fontSize: "10px", fontWeight: 600, padding: "4px 8px", borderRadius: "6px", cursor: "pointer" }}>
-                      {copiedKey ? "✔ Copied" : "Copy"}
-                    </button>
-                  )}
+                  </span>
                 </div>
-
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: "#100f0f", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(206, 205, 195,0.04)" }}>
-                  <div>
-                    <span style={{ fontSize: "10px", color: "#9b9587", display: "block" }}>IoT Module IMEI</span>
-                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "11px", color: "#cecdc3" }}>
-                      {iotImei || "Not Registered"}
-                    </span>
-                  </div>
-                  {iotImei && (
-                    <button onClick={() => copyToClipboard(iotImei, "imei")} style={{ background: "#282726", border: "1px solid rgba(206, 205, 195,0.1)", color: "#FFFFFF", fontSize: "10px", fontWeight: 600, padding: "4px 8px", borderRadius: "6px", cursor: "pointer" }}>
-                      {copiedImei ? "✔ Copied" : "Copy"}
-                    </button>
-                  )}
+                {bleBroadcast && (
+                  <div className="jo-kv"><span className="jo-k">Broadcast</span><span className="jo-v jo-mono">{bleBroadcast}</span></div>
+                )}
+                <div className="jo-kv">
+                  <span className="jo-k">IoT IMEI</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <span className="jo-v jo-mono">{iotImei || "Not registered"}</span>
+                    {iotImei && (
+                      <button className="jo-btn jo-btn-ghost" style={{ fontSize: "10px", padding: "2px 7px" }} onClick={() => copyToClipboard(iotImei, "imei")}>
+                        {copiedImei ? "Copied" : "Copy"}
+                      </button>
+                    )}
+                  </span>
                 </div>
-
                 {firmwareId != null && (
-                  <div style={{ backgroundColor: "#100f0f", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(206, 205, 195,0.04)" }}>
-                    <span style={{ fontSize: "10px", color: "#9b9587", display: "block" }}>Firmware ID</span>
-                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "11px", color: "#cecdc3" }}>
-                      v{firmwareId}
-                    </span>
-                  </div>
+                  <div className="jo-kv"><span className="jo-k">Firmware</span><span className="jo-v jo-mono">v{firmwareId}</span></div>
                 )}
               </div>
 
-              <div style={{ padding: "10px 14px", borderRadius: "10px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px" }}>
-                <span style={{ color: "#9b9587", fontWeight: 600 }}>Last IoT Heartbeat</span>
-                <span style={{ color: "#FFFFFF", fontFamily: "var(--jo-font-mono)" }}>{formattedHeartbeat}</span>
+              <div className="jo-card" style={{ padding: "4px 12px" }}>
+                <div className="jo-kv"><span className="jo-k">Last IoT heartbeat</span><span className="jo-v jo-mono">{formattedHeartbeat}</span></div>
               </div>
             </>
           )}
@@ -608,94 +485,75 @@ export default function AssetTelemetryDrawer(props) {
           {activeTab === "rentals" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
               {loadingRentals ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
-                  Loading rentals...
-                </div>
+                <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>Loading rentals…</div>
               ) : rentals.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
-                  No rentals on record for this bike.
-                </div>
+                <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>No rentals on record for this bike.</div>
               ) : (
-                rentals.map((r) => (
-                  <div
-                    key={r.id}
-                    style={{
-                      padding: "14px",
-                      borderRadius: "12px",
-                      backgroundColor: "#282726",
-                      border: "1px solid rgba(206, 205, 195, 0.05)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "8px",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                      <span style={{ fontSize: "11px", color: "#9b9587" }}>{formatRentalDate(r.started_at)}</span>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <span style={{ fontSize: "10px", color: "#6f6e69", fontFamily: "var(--jo-font-mono)" }}>ID {r.id}</span>
-                        <span
-                          style={{
-                            padding: "2px 8px",
-                            borderRadius: "999px",
-                            fontSize: "9px",
-                            fontWeight: 600,
-                            backgroundColor: r.status === "ACTIVE" ? "rgba(135, 154, 57,0.15)" : "rgba(138,150,163,0.15)",
-                            color: r.status === "ACTIVE" ? "#879a39" : "#9b9587",
-                          }}
+                <div className="jo-panel" style={{ overflow: "hidden" }}>
+                  <div className="jo-thead" style={{ gridTemplateColumns: RENTAL_COLS, padding: "9px 12px", background: "var(--jo-surface-2)", position: "sticky", top: 0, zIndex: 1 }}>
+                    <span>Started</span><span>Customer</span><span>Pass</span><span>Trip</span><span>Status</span>
+                  </div>
+                  {rentals.map((r) => {
+                    const open = expandedRental === r.id;
+                    const active = r.status === "ACTIVE";
+                    return (
+                      <div key={r.id}>
+                        <div
+                          className="jo-row"
+                          onClick={() => setExpandedRental(open ? null : r.id)}
+                          style={{ gridTemplateColumns: RENTAL_COLS, border: "none", borderTop: "1px solid var(--jo-border)", borderRadius: 0, background: open ? "var(--jo-surface-2)" : "transparent", cursor: "pointer" }}
                         >
-                          {r.status === "ACTIVE" ? "Active" : r.status === "COMPLETED" ? "Completed" : r.status}
-                        </span>
-                        {r.late_fee && (
-                          <span style={{ padding: "2px 8px", borderRadius: "999px", fontSize: "9px", fontWeight: 600, backgroundColor: "rgba(218, 112, 44,0.15)", color: "#da702c" }}>
-                            Late Fee
+                          <span className="jo-mono" style={{ fontSize: "10.5px", color: "var(--jo-subtle)", whiteSpace: "nowrap" }}>{formatRentalDate(r.started_at)}</span>
+                          <span style={{ minWidth: 0 }}>
+                            <span style={{ display: "block", fontSize: "12px", color: "var(--jo-fg-strong)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {r.customer_name || (r.customer_id ? `Customer #${r.customer_id}` : "Unknown")}
+                            </span>
+                            {r.customer_email && (
+                              <span style={{ display: "block", fontSize: "10px", color: "var(--jo-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.customer_email}</span>
+                            )}
                           </span>
+                          <span style={{ fontSize: "10.5px", color: "var(--jo-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {r.pass_name || "—"}
+                          </span>
+                          <span className="jo-mono" style={{ fontSize: "11px", color: "var(--jo-muted)", whiteSpace: "nowrap" }}>
+                            {r.duration_minutes != null ? `${r.duration_minutes}m` : "—"}
+                            {r.distance_meters != null ? ` · ${(r.distance_meters / 1000).toFixed(2)} km` : ""}
+                          </span>
+                          <span style={{ display: "flex", gap: "4px", justifySelf: "start" }}>
+                            <span className="jo-badge" style={{ color: active ? "var(--jo-success-bright)" : "var(--jo-muted)" }}>
+                              {active ? "Active" : r.status === "COMPLETED" ? "Completed" : r.status}
+                            </span>
+                            {r.late_fee && <span className="jo-badge" style={{ color: "var(--jo-warning)" }}>Late</span>}
+                          </span>
+                        </div>
+                        {open && (
+                          <div style={{ margin: "10px 12px 12px", padding: "8px 12px", borderRadius: "10px", background: "var(--jo-bg)", border: "1px solid var(--jo-border)" }}>
+                            {[
+                              ["Rental ID", `#${r.id}`],
+                              ["Status", r.status],
+                              ["Pass", r.pass_name ? `${r.pass_name}${r.pass_type ? ` · ${r.pass_type}` : ""}` : "—"],
+                              ["Duration", r.duration_minutes != null ? `${r.duration_minutes} min` : "—"],
+                              ["Distance", r.distance_meters != null ? `${(r.distance_meters / 1000).toFixed(2)} km` : "—"],
+                              ["Overage", r.overage_total > 0 ? `USD ${Number(r.overage_total).toFixed(2)}` : "—"],
+                              ["Late fee", r.late_fee ? (r.late_fee_charged_at ? formatRentalDate(r.late_fee_charged_at) : "charged") : "—"],
+                              ["Start", r.start_station_address || (r.start_station_id ? `Station #${r.start_station_id}` : r.start ? `${r.start.lat?.toFixed(4)}, ${r.start.lng?.toFixed(4)}` : "—")],
+                              ["End", r.end_station_address || (r.end_station_id ? `Station #${r.end_station_id}` : r.end ? `${r.end.lat?.toFixed(4)}, ${r.end.lng?.toFixed(4)}` : "—")],
+                            ].map(([k, v]) => (
+                              <div className="jo-kv" key={k}>
+                                <span className="jo-k">{k}</span>
+                                <span className="jo-v">{v ?? "—"}</span>
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
-                    </div>
-
-                    <span style={{ fontSize: "13px", fontWeight: 600, color: "#FFFFFF" }}>
-                      {r.customer_name || (r.customer_id ? `Customer #${r.customer_id}` : "Unknown Customer")}
-                    </span>
-
-                    {r.customer_email && (
-                      <span style={{ fontSize: "11px", color: "#9b9587" }}>
-                        {r.customer_email}
-                      </span>
-                    )}
-
-                    {r.pass_name && (
-                      <span style={{ fontSize: "11px", color: "#edb449", fontWeight: 600 }}>
-                        {r.pass_name}{r.pass_type ? ` · ${r.pass_type}` : ""}
-                      </span>
-                    )}
-
-                    {r.overage_total > 0 && (
-                      <span style={{ fontSize: "12px", fontWeight: 600, color: "#879a39" }}>
-                        USD {Number(r.overage_total).toFixed(2)}
-                      </span>
-                    )}
-
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", fontSize: "11px", color: "#9b9587" }}>
-                      <span style={{ flex: 1, lineHeight: 1.4 }}>
-                        {r.start_station_address || (r.start_station_id ? `Station #${r.start_station_id}` : "—")}
-                      </span>
-                      <span style={{ flex: 1, lineHeight: 1.4, textAlign: "right" }}>
-                        {r.end_station_address || (r.end_station_id ? `Station #${r.end_station_id}` : "—")}
-                      </span>
-                    </div>
-
-                    {(r.duration_minutes != null || r.distance_meters != null) && (
-                      <div style={{ display: "flex", gap: "10px", fontSize: "10px", color: "#6f6e69" }}>
-                        {r.duration_minutes != null && <span>{r.duration_minutes} min</span>}
-                        {r.distance_meters != null && <span>{(r.distance_meters / 1000).toFixed(2)} km</span>}
-                      </div>
-                    )}
-                  </div>
-                ))
+                    );
+                  })}
+                </div>
               )}
               {rentals.length > 0 && (rentalsHasMore || loadingMoreRentals) && (
-                <div style={{ textAlign: "center", padding: "10px", color: "#9b9587", fontSize: "11px" }}>
-                  {loadingMoreRentals ? "Loading more..." : "Scroll for more"}
+                <div style={{ textAlign: "center", padding: "10px", color: "var(--jo-faint)", fontSize: "11px" }}>
+                  {loadingMoreRentals ? "Loading more…" : "Scroll for more"}
                 </div>
               )}
             </div>
@@ -765,50 +623,62 @@ export default function AssetTelemetryDrawer(props) {
 
           {/* ============ ACTIVITY TAB ============ */}
           {activeTab === "activity" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <div className="jo-panel" style={{ overflow: "hidden" }}>
+              <div className="jo-thead" style={{ gridTemplateColumns: ACTIVITY_COLS, padding: "9px 12px", background: "var(--jo-surface-2)", position: "sticky", top: 0, zIndex: 1 }}>
+                <span>Time</span><span>Event</span><span>Actor</span><span>Detail</span>
+              </div>
               {loadingActivity ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
-                  Loading activity stream...
-                </div>
+                <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>Loading activity stream…</div>
               ) : activity.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
-                  No activity recorded in the last 24 hours.
-                </div>
+                <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>No activity recorded.</div>
               ) : (
-                activity.map((ev) => (
-                  <div
-                    key={ev.id}
-                    style={{
-                      padding: "12px 14px",
-                      borderRadius: "10px",
-                      backgroundColor: "#282726",
-                      border: "1px solid rgba(206, 205, 195, 0.05)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "6px",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                      <span style={{ fontSize: "11px", fontWeight: 600, color: ev.badge_color || "#edb449" }}>
-                        {ev.title}
-                      </span>
-                      <span style={{ fontSize: "10px", color: "#6f6e69", fontFamily: "var(--jo-font-mono)", whiteSpace: "nowrap" }}>
-                        {new Date(ev.source_timestamp).toLocaleString([], {
-                          month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
-                        })}
-                      </span>
+                activity.map((ev) => {
+                  const open = expandedActivity === ev.id;
+                  return (
+                    <div key={ev.id}>
+                      <div
+                        className="jo-row"
+                        onClick={() => setExpandedActivity(open ? null : ev.id)}
+                        style={{ gridTemplateColumns: ACTIVITY_COLS, border: "none", borderTop: "1px solid var(--jo-border)", borderRadius: 0, background: open ? "var(--jo-surface-2)" : "transparent", cursor: "pointer" }}
+                      >
+                        <span className="jo-mono" style={{ fontSize: "10.5px", color: "var(--jo-subtle)", whiteSpace: "nowrap" }}>
+                          {new Date(ev.source_timestamp).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                        <span style={{ fontSize: "11px", fontWeight: 600, color: ev.badge_color || "var(--jo-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {ev.title}
+                        </span>
+                        <span className="jo-badge" style={{ justifySelf: "start", color: ev.actor_type === "CUSTOMER" ? "var(--jo-info-bright)" : "var(--jo-muted)" }}>
+                          {ev.actor_type}
+                        </span>
+                        <span style={{ fontSize: "11px", color: "var(--jo-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {renderCleanMessage(ev.message)}
+                        </span>
+                      </div>
+                      {open && (
+                        <div style={{ margin: "10px 12px 12px", padding: "8px 12px", borderRadius: "10px", background: "var(--jo-bg)", border: "1px solid var(--jo-border)" }}>
+                          <div style={{ fontSize: "11.5px", color: "var(--jo-fg)", lineHeight: 1.55, marginBottom: "6px", wordBreak: "break-word" }}>
+                            {renderCleanMessage(ev.message)}
+                          </div>
+                          {[
+                            ["Event", ev.event_type],
+                            ["Actor", ev.actor_type],
+                            ["Time", new Date(ev.source_timestamp).toLocaleString()],
+                            ["Rental", ev.rental_id ? `#${ev.rental_id}` : "—"],
+                            ["Station", ev.station_id ? `#${ev.station_id}` : "—"],
+                            ["Port", ev.port_id || "—"],
+                            ["Customer", ev.customer_id ? `#${ev.customer_id}` : "—"],
+                            ["Position", ev.position ? `${ev.position.lat?.toFixed(5)}, ${(ev.position.lon ?? ev.position.lng)?.toFixed(5)}` : "—"],
+                          ].map(([k, v]) => (
+                            <div className="jo-kv" key={k}>
+                              <span className="jo-k">{k}</span>
+                              <span className="jo-v">{v ?? "—"}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <p style={{ fontSize: "11px", color: "#cecdc3", margin: 0, lineHeight: "1.55", wordBreak: "break-word" }}>
-                      {renderCleanMessage(ev.message)}
-                    </p>
-                    <div style={{ display: "flex", gap: "8px", fontSize: "9px", color: "#9b9587", flexWrap: "wrap" }}>
-                      <span>Actor: <strong style={{ color: "#cecdc3" }}>{ev.actor_type}</strong></span>
-                      {ev.rental_id && <span>· Rental #{ev.rental_id}</span>}
-                      {ev.station_id && <span>· Station #{ev.station_id}</span>}
-                      {ev.port_id && <span>· Port {ev.port_id}</span>}
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

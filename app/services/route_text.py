@@ -73,12 +73,46 @@ def format_slack_route(
     vehicle = VEHICLE_LABELS.get(str(vtype).upper(), str(vtype))
     if initial_stock is not None:
         vehicle += " (empty)" if int(initial_stock) == 0 else f" ({initial_stock} on board)"
+    mode_labels = {
+        "collect": "collections only",
+        "deploy": "deployments only",
+        "both": "collections + deployments",
+    }
+    mode_label = mode_labels.get(result.get("mode"))
+    if mode_label:
+        vehicle += f" · {mode_label}"
 
     lines = [f"Route: @{assoc}", vehicle, ""]
 
-    for step in result.get("manifest", []) or []:
+    manifest = result.get("manifest", []) or []
+    kind_by_leg = {}
+    for step in manifest:
+        leg = step.get("leg")
+        if leg is None:
+            continue
+        if step.get("type") in ("COLLECT_TO_VAN", "INSPECT_ON_SITE"):
+            kind_by_leg[leg] = "collections"
+        elif step.get("type") == "DEPLOY_STOCK":
+            kind_by_leg.setdefault(leg, "deployments")
+
+    current_leg = None
+    for step in manifest:
+        leg = step.get("leg")
+        if leg is not None and leg != current_leg:
+            current_leg = leg
+            kind = kind_by_leg.get(leg, "route")
+            lines.append(f"LEG {leg} — {kind}")
+
         stype = step.get("type")
-        if stype == "DEPLOY_STOCK":
+        if stype == "WAREHOUSE":
+            action = step.get("warehouse_action")
+            count = step.get("deposit_count") or step.get("load_count") or 0
+            if action == "DEPOSIT":
+                lines.append(f"↩ warehouse — drop {count}")
+            else:
+                pool_left = result.get("warehouse_stock_remaining")
+                lines.append(f"⤴ warehouse — load {count} (stock left {pool_left})")
+        elif stype == "DEPLOY_STOCK":
             label = derive_station_label(
                 step.get("station_name") or step.get("target") or "",
                 step.get("station_id"),
@@ -91,5 +125,5 @@ def format_slack_route(
             lines.append(f"• {_bike_code(step.get('bike_name') or step.get('target'))}")
 
     if len(lines) == 3:
-        lines.append("(no stops — fleet balanced)")
+        lines.append("(no stops — nothing to collect or deploy)")
     return "\n".join(lines)
