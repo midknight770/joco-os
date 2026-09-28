@@ -24,7 +24,7 @@ function ageLabel(iso) {
 function Row({ row, kind, onSelectBike, onAnnotate, copiedId, onCopy }) {
   const [notes, setNotes] = useState(row.outcome_notes || '');
   const isRecovery = kind === 'NEEDS_RECOVERY';
-  const accent = isRecovery ? '#FF4D4D' : '#38BDF8';
+  const accent = isRecovery ? '#d14d41' : '#4385be';
   const lat = row.coordinates?.lat ?? null;
   const lng = row.coordinates?.lng ?? null;
   const maps = gmapsLink(lat, lng, row.address);
@@ -35,33 +35,33 @@ function Row({ row, kind, onSelectBike, onAnnotate, copiedId, onCopy }) {
 
   return (
     <div style={{
-      borderRadius: '14px', backgroundColor: '#181D24',
+      borderRadius: '14px', backgroundColor: '#282726',
       border: `1px solid ${accent}40`, padding: '12px 14px',
       display: 'flex', flexDirection: 'column', gap: '8px',
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-        <span style={{ fontWeight: '800', color: '#FFFFFF', fontSize: '14px' }}>
-          {row.bike_name} <span style={{ color: '#64748B', fontWeight: '600', fontSize: '11px' }}>#{row.bike_id}</span>
+        <span style={{ fontWeight: 650, color: '#FFFFFF', fontSize: '14px' }}>
+          {row.bike_name} <span style={{ color: '#6f6e69', fontWeight: '600', fontSize: '11px' }}>#{row.bike_id}</span>
         </span>
         <span style={{
-          padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: '800',
-          backgroundColor: isRecovery ? 'rgba(255,77,77,0.15)' : 'rgba(56,189,248,0.12)',
+          padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: 650,
+          backgroundColor: isRecovery ? 'rgba(209, 77, 65,0.15)' : 'rgba(67, 133, 190,0.12)',
           color: accent,
         }}>
           {row.age_label}
         </span>
       </div>
 
-      <div style={{ fontSize: '11px', color: '#8A96A3' }}>
-        <strong style={{ color: '#E2E8F0' }}>{row.customer_email || 'email unavailable'}</strong>
-        {' · '}state <strong style={{ color: '#CBD5E1' }}>{row.service_state_code || '—'}</strong>
-        {' · '}🔋 <strong style={{ color: (row.battery_pct ?? 100) < 20 ? '#EF476F' : '#E2E8F0' }}>{row.battery_pct ?? '—'}%</strong>
+      <div style={{ fontSize: '11px', color: '#9b9587' }}>
+        <strong style={{ color: '#cecdc3' }}>{row.customer_email || 'email unavailable'}</strong>
+        {' · '}state <strong style={{ color: '#cecdc3' }}>{row.service_state_code || '—'}</strong>
+        {' · '}🔋 <strong style={{ color: (row.battery_pct ?? 100) < 20 ? '#d14d41' : '#cecdc3' }}>{row.battery_pct ?? '—'}%</strong>
         {row.call_outcome && (
-          <span style={{ color: '#F59E0B' }}> · {row.call_outcome.toLowerCase().replace('_', ' ')}{row.outcome_notes ? `: ${row.outcome_notes}` : ''}</span>
+          <span style={{ color: '#da702c' }}> · {row.call_outcome.toLowerCase().replace('_', ' ')}{row.outcome_notes ? `: ${row.outcome_notes}` : ''}</span>
         )}
       </div>
 
-      <div style={{ fontSize: '11px', color: '#64748B' }}>
+      <div style={{ fontSize: '11px', color: '#6f6e69' }}>
         {row.address || (lat != null ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : 'location unknown')}
       </div>
 
@@ -69,8 +69,8 @@ function Row({ row, kind, onSelectBike, onAnnotate, copiedId, onCopy }) {
         <button
           onClick={() => onCopy(row.bike_id, `${row.age_label} ${row.bike_name} - ${row.customer_email || 'unknown'}`)}
           style={{
-            padding: '6px 10px', borderRadius: '8px', backgroundColor: '#20262E',
-            border: '1px solid rgba(255,255,255,0.1)', color: '#FFFFFF',
+            padding: '6px 10px', borderRadius: '8px', backgroundColor: '#343331',
+            border: '1px solid rgba(206, 205, 195,0.1)', color: '#FFFFFF',
             fontSize: '10px', fontWeight: '700', cursor: 'pointer',
           }}
         >
@@ -83,8 +83,8 @@ function Row({ row, kind, onSelectBike, onAnnotate, copiedId, onCopy }) {
             rel="noopener noreferrer"
             style={{
               padding: '6px 10px', borderRadius: '8px', textAlign: 'center',
-              backgroundColor: 'rgba(212,255,0,0.1)', border: '1px solid rgba(212,255,0,0.3)',
-              color: '#D4FF00', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
+              backgroundColor: 'rgba(237, 180, 73,0.1)', border: '1px solid rgba(237, 180, 73,0.3)',
+              color: '#edb449', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
             }}
           >
             📍 Maps
@@ -95,8 +95,8 @@ function Row({ row, kind, onSelectBike, onAnnotate, copiedId, onCopy }) {
             onClick={() => onSelectBike(row.bike_id)}
             style={{
               padding: '6px 10px', borderRadius: '8px',
-              backgroundColor: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)',
-              color: '#38BDF8', fontSize: '10px', fontWeight: '700', cursor: 'pointer',
+              backgroundColor: 'rgba(67, 133, 190,0.12)', border: '1px solid rgba(67, 133, 190,0.3)',
+              color: '#4385be', fontSize: '10px', fontWeight: '700', cursor: 'pointer',
             }}
           >
             🚲 Telemetry
@@ -106,8 +106,8 @@ function Row({ row, kind, onSelectBike, onAnnotate, copiedId, onCopy }) {
           value={row.call_outcome || ''}
           onChange={(e) => annotate(e.target.value)}
           style={{
-            flex: 1, minWidth: '150px', backgroundColor: '#20262E', color: '#FFFFFF',
-            border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px',
+            flex: 1, minWidth: '150px', backgroundColor: '#343331', color: '#FFFFFF',
+            border: '1px solid rgba(206, 205, 195,0.1)', borderRadius: '8px',
             padding: '6px 8px', fontSize: '10px', outline: 'none', cursor: 'pointer',
           }}
         >
@@ -124,7 +124,7 @@ function Row({ row, kind, onSelectBike, onAnnotate, copiedId, onCopy }) {
           onBlur={() => annotate(row.call_outcome || 'OTHER')}
           placeholder="notes (saved locally)"
           style={{
-            backgroundColor: '#20262E', color: '#FFFFFF', border: '1px solid rgba(255,255,255,0.1)',
+            backgroundColor: '#343331', color: '#FFFFFF', border: '1px solid rgba(206, 205, 195,0.1)',
             borderRadius: '8px', padding: '6px 8px', fontSize: '10px', outline: 'none',
           }}
         />
@@ -171,31 +171,31 @@ export default function TripWatchDrawer({
       justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
     }}>
       <div style={{
-        width: '100%', maxWidth: '580px', backgroundColor: '#12161A',
-        borderLeft: '1px solid rgba(255,255,255,0.1)', padding: '24px',
+        width: '100%', maxWidth: '580px', backgroundColor: '#1c1b1a',
+        borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
         boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
           <div style={{
             display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start',
-            borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '14px',
+            borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px',
           }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>📋</span>
-                <h2 style={{ fontSize: '16px', fontWeight: '900', color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
                   Trip Watch — 6 Hour Report
                 </h2>
               </div>
-              <p style={{ fontSize: '11px', color: '#8A96A3', margin: '4px 0 0 0' }}>
+              <p style={{ fontSize: '11px', color: '#9b9587', margin: '4px 0 0 0' }}>
                 {report
                   ? <>Snapshot {formatWhen(report.generated_at)} ({report.trigger}) · {report.total_trips} trips over 6h · {report.needs_recovery} need recovery</>
                   : 'No report generated yet'}
               </p>
             </div>
             <button onClick={onClose} style={{
-              background: '#181D24', border: '1px solid rgba(255,255,255,0.1)',
+              background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
               color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer',
             }}>✕</button>
           </div>
@@ -206,8 +206,8 @@ export default function TripWatchDrawer({
               disabled={busy}
               style={{
                 flex: 1, minWidth: '140px', padding: '8px', borderRadius: '8px',
-                backgroundColor: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)',
-                color: '#38BDF8', fontSize: '11px', fontWeight: '800', cursor: busy ? 'wait' : 'pointer',
+                backgroundColor: 'rgba(67, 133, 190,0.12)', border: '1px solid rgba(67, 133, 190,0.3)',
+                color: '#4385be', fontSize: '11px', fontWeight: 650, cursor: busy ? 'wait' : 'pointer',
               }}
             >
               {busy ? '⏳ Generating…' : '🔄 Regenerate now'}
@@ -216,8 +216,8 @@ export default function TripWatchDrawer({
               onClick={() => copy('wa', whatsappText)}
               style={{
                 flex: 1, minWidth: '140px', padding: '8px', borderRadius: '8px',
-                backgroundColor: 'rgba(0,255,102,0.1)', border: '1px solid rgba(0,255,102,0.3)',
-                color: '#00FF66', fontSize: '11px', fontWeight: '800', cursor: 'pointer',
+                backgroundColor: 'rgba(135, 154, 57,0.1)', border: '1px solid rgba(135, 154, 57,0.3)',
+                color: '#879a39', fontSize: '11px', fontWeight: 650, cursor: 'pointer',
               }}
             >
               {copiedId === 'wa' ? '✔ Copied report' : '💬 Copy as WhatsApp'}
@@ -225,7 +225,7 @@ export default function TripWatchDrawer({
           </div>
 
           {!report && (
-            <div style={{ textAlign: 'center', padding: '40px 20px', color: '#8A96A3', fontSize: '12px' }}>
+            <div style={{ textAlign: 'center', padding: '40px 20px', color: '#9b9587', fontSize: '12px' }}>
               No Trip Watch snapshot yet — hit “Regenerate now”.
             </div>
           )}
@@ -234,13 +234,13 @@ export default function TripWatchDrawer({
             <>
               <div>
                 <div style={{
-                  fontSize: '11px', fontWeight: '800', color: '#FF4D4D',
+                  fontSize: '11px', fontWeight: 650, color: '#d14d41',
                   textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px',
                 }}>
                   Need to recover ({recovery.length})
                 </div>
                 {recovery.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '18px', color: '#8A96A3', fontSize: '12px' }}>
+                  <div style={{ textAlign: 'center', padding: '18px', color: '#9b9587', fontSize: '12px' }}>
                     Nothing flagged for recovery.
                   </div>
                 ) : recovery.map((row) => (
@@ -259,13 +259,13 @@ export default function TripWatchDrawer({
 
               <div>
                 <div style={{
-                  fontSize: '11px', fontWeight: '800', color: '#38BDF8',
+                  fontSize: '11px', fontWeight: 650, color: '#4385be',
                   textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px', marginTop: '8px',
                 }}>
                   Trip over 6 hours · no action required ({noAction.length})
                 </div>
                 {noAction.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '18px', color: '#8A96A3', fontSize: '12px' }}>
+                  <div style={{ textAlign: 'center', padding: '18px', color: '#9b9587', fontSize: '12px' }}>
                     No long-running trips.
                   </div>
                 ) : noAction.map((row) => (
@@ -283,7 +283,7 @@ export default function TripWatchDrawer({
               </div>
 
               {hasAnnotations && (
-                <div style={{ fontSize: '10px', color: '#64748B', paddingBottom: '8px' }}>
+                <div style={{ fontSize: '10px', color: '#6f6e69', paddingBottom: '8px' }}>
                   Call outcomes are stored locally only — the legacy API is never written.
                 </div>
               )}
@@ -293,7 +293,7 @@ export default function TripWatchDrawer({
 
         <button onClick={onClose} style={{
           width: '100%', marginTop: '16px', padding: '12px', borderRadius: '12px',
-          backgroundColor: '#D4FF00', color: '#000000', fontWeight: '800',
+          backgroundColor: '#edb449', color: '#000000', fontWeight: 650,
           fontSize: '12px', border: 'none', cursor: 'pointer',
         }}>
           Close

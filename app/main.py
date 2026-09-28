@@ -6,13 +6,14 @@ from fastapi import FastAPI, Depends, HTTPException, status, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, text, desc, func
+from sqlalchemy import select, text, desc, func, or_, cast, String
 from sqlalchemy.orm import selectinload
 from datetime import datetime, timedelta
 from typing import List, Optional
 from pydantic import BaseModel
 import asyncio
 import json
+import httpx
 import logging
 import re
 import time
@@ -51,10 +52,11 @@ app.add_middleware(
 )
 
 from app.database import get_db, engine, init_db, AsyncSessionLocal
+from app.config import settings
 from app.models import (
     Station, RawFieldLog, Bike, StationPort, MaintenanceTicket, FleetEvent,
     Customer, Rental, RentalTrack, VehicleDamage, AuditRun, AuditFinding,
-    TripReport, TripReportRow
+    TripReport, TripReportRow, BikeInsight, StationForecast, FlagSla
 )
 from app.services.audit import AuditEngine
 from app.schemas import (
@@ -74,6 +76,7 @@ from app.services.legacy_syncer import (
     normalize_port_id,
 )
 from app.services.optimizer import ShiftDispatchOptimizer
+from app.services.route_text import format_slack_route, derive_station_label
 from app.services.spatial_engine import SpatialIntelligenceEngine, StationGeofence, SpatialClassification
 from app.services.crdt_sync import OfflineCRDTReconciler, BatchOfflineSyncRequest
 from app.services.trip_watch import (
@@ -251,7 +254,25 @@ async def on_startup():
     asyncio.create_task(LegacyFleetSyncer.run_autonomous_loop(broadcast_callback=broadcast_event))
     asyncio.create_task(_warm_heavy_caches())
     asyncio.create_task(_trip_watch_loop())
-    logging.info("✅ Background sync task created.")
+    asyncio.create_task(_insights_loop())
+    logging.info("✅ Background sync task created")
+
+
+async def _insights_loop():
+    """Rebuild the derived insight layer: bike states/SLA every 90s, station
+    forecasts every 4th pass (~6 min). Keeps the hot read path cheap."""
+    from app.services.insights import refresh_insights
+
+    await asyncio.sleep(20)  # let the first sync land
+    runs = 0
+    while True:
+        try:
+            async with AsyncSessionLocal() as db:
+                await refresh_insights(db, forecasts=(runs % 4 == 0))
+        except Exception:
+            logging.exception("Insights refresh failed")
+        runs += 1
+        await asyncio.sleep(90)
 
 
 async def _trip_watch_loop():
@@ -384,7 +405,7 @@ async def generate_optimized_dispatch_route(req: OptimizeRouteRequest, db: Async
     capacity_map = {"TRUCK": 24, "UHAUL": 11, "VAN": 9}
     v_cap = capacity_map.get(req.vehicle_type.upper(), 24)
 
-    return await ShiftDispatchOptimizer.generate_shift_manifest(
+    result = await ShiftDispatchOptimizer.generate_shift_manifest(
         db=db,
         associate_name=req.associate_name,
         vehicle_type=req.vehicle_type,
@@ -394,10 +415,71 @@ async def generate_optimized_dispatch_route(req: OptimizeRouteRequest, db: Async
         vehicle_capacity=v_cap,
         initial_warehouse_stock=req.initial_warehouse_stock
     )
+    result["slack_route"] = format_slack_route(
+        result,
+        associate=req.associate_name,
+        vehicle_type=req.vehicle_type,
+        initial_stock=req.initial_warehouse_stock,
+    )
+    return result
+
+
+class SlackRouteSend(BaseModel):
+    text: str
+    associate_name: Optional[str] = None
+
+
+@app.post("/api/v1/dispatch/slack-route", status_code=status.HTTP_200_OK, tags=["Dispatch"])
+async def send_slack_route(body: SlackRouteSend):
+    """Post a route to the field-team Slack channel (optional integration).
+
+    Requires SLACK_BOT_TOKEN + SLACK_ROUTES_CHANNEL in .env. This writes to
+    Slack only — never to the legacy fleet API."""
+    token = getattr(settings, "SLACK_BOT_TOKEN", None)
+    channel = getattr(settings, "SLACK_ROUTES_CHANNEL", None)
+    if not token or not channel:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Slack posting is not configured. Set SLACK_BOT_TOKEN and "
+                "SLACK_ROUTES_CHANNEL in .env, or use Copy for Slack."
+            ),
+        )
+    if not body.text.strip():
+        raise HTTPException(status_code=400, detail="Route text is empty")
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                "https://slack.com/api/chat.postMessage",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"channel": channel, "text": body.text},
+            )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Slack request failed: {e}")
+
+    data = {}
+    try:
+        data = resp.json()
+    except Exception:
+        pass
+    if not data.get("ok"):
+        raise HTTPException(status_code=502, detail=f"Slack error: {data.get('error') or resp.status_code}")
+
+    await broadcast_event("ROUTE_POSTED", {
+        "associate": body.associate_name,
+        "channel": channel,
+        "ts": data.get("ts"),
+    })
+    return {"status": "sent", "channel": data.get("channel"), "ts": data.get("ts")}
 
 
 @app.get("/api/v1/fleet/misplaced", status_code=status.HTTP_200_OK, tags=["Spatial"])
 async def get_misplaced_bikes(db: AsyncSession = Depends(get_db)):
+    """All legacy-admin-docked bikes, mirroring legacy's
+    'Dock Status: Admin docked' filter (dock status only). Rows carry
+    ``misplaced: true`` for the stationless subset — legacy's separate
+    "Misplaced bikes" list — so the UI can toggle between the two."""
     cached = _cache_get("misplaced")
     if cached is not None:
         return cached
@@ -420,8 +502,6 @@ async def get_misplaced_bikes(db: AsyncSession = Depends(get_db)):
     for b in bikes:
         if (b.legacy_dock_status or "").upper() != "ADMIN_DOCKED":
             continue
-        if b.station_id is not None:
-            continue
         classification = SpatialIntelligenceEngine.classify_bike_position(
             bike_name=b.name,
             dock_status=b.dock_status,
@@ -432,21 +512,25 @@ async def get_misplaced_bikes(db: AsyncSession = Depends(get_db)):
         misplaced_list.append({
             "bike_id": b.id,
             "bike_name": b.name,
-            "classification": "MISPLACED",
+            "classification": "MISPLACED" if b.station_id is None else "ADMIN_DOCKED",
+            "misplaced": b.station_id is None,
             "dock_status": b.dock_status,
             "legacy_dock_status": b.legacy_dock_status,
+            "station_id": b.station_id,
             "address": b.address,
             "battery_pct": b.battery_pct if b.battery_pct is not None else 0,
             "is_online": b.is_online,
             "last_online": b.last_online.isoformat() if b.last_online else None,
             "service_state_code": b.service_state_code,
+            "odometer_km": b.odometer_km,
+            "lock_state": b.lock_state,
             "coordinates": classification.coordinates,
             "nearest_station_id": classification.nearest_station_id,
             "nearest_station_name": classification.nearest_station_name,
             "distance_to_station_meters": classification.distance_to_station_meters
         })
 
-    misplaced_list.sort(key=lambda m: m["bike_name"] or "")
+    misplaced_list.sort(key=lambda m: (not m["misplaced"], m["bike_name"] or ""))
     return _cache_set("misplaced", misplaced_list)
 
 
@@ -1438,6 +1522,237 @@ async def get_active_rentals(db: AsyncSession = Depends(get_db)):
     return [_serialize_rental(r) for r in result.scalars().all()]
 
 
+@app.get("/api/v1/users", status_code=status.HTTP_200_OK, tags=["Users"])
+async def list_users(
+    search: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+):
+    """Customer/user directory mirroring legacy's Users page, with extra
+    telemetry (rental counts, last rental, debt, last login)."""
+    limit = min(max(limit, 1), 200)
+    filters = []
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        filters.append(or_(
+            Customer.first_name.ilike(like),
+            Customer.last_name.ilike(like),
+            Customer.email.ilike(like),
+            Customer.phone.ilike(like),
+            cast(Customer.id, String).ilike(like),
+        ))
+    if status_filter and status_filter.upper() != "ALL":
+        filters.append(func.upper(Customer.account_status) == status_filter.upper())
+
+    count_stmt = select(func.count(Customer.id))
+    if filters:
+        count_stmt = count_stmt.where(*filters)
+    total = (await db.execute(count_stmt)).scalar() or 0
+
+    stmt = select(Customer)
+    if filters:
+        stmt = stmt.where(*filters)
+    stmt = stmt.order_by(desc(Customer.updated_at)).limit(limit).offset(offset)
+    customers = (await db.execute(stmt)).scalars().all()
+
+    cust_ids = [c.id for c in customers]
+    rental_stats = {}
+    if cust_ids:
+        rows = (await db.execute(
+            select(
+                Rental.customer_id,
+                func.count(Rental.id),
+                func.max(Rental.started_at),
+            )
+            .where(Rental.customer_id.in_(cust_ids))
+            .group_by(Rental.customer_id)
+        )).all()
+        rental_stats = {cid: (n, last) for cid, n, last in rows}
+
+    items = []
+    for c in customers:
+        n_rentals, last_rental = rental_stats.get(c.id, (0, None))
+        items.append({
+            "id": c.id,
+            "name": " ".join(x for x in [c.first_name, c.last_name] if x) or None,
+            "first_name": c.first_name,
+            "last_name": c.last_name,
+            "email": c.email,
+            "phone": c.phone,
+            "account_status": c.account_status,
+            "suspension_reason": c.suspension_reason,
+            "email_verified": bool(c.email_verified),
+            "phone_verified": bool(c.phone_verified),
+            "identity_verified": bool(c.identity_verified),
+            "identity_verification_status": c.identity_verification_status,
+            "home_branch_id": c.home_branch_id,
+            "partner_name": c.partner_name,
+            "outstanding_debt": c.outstanding_debt,
+            "registered_at": c.registered_at.isoformat() if c.registered_at else None,
+            "first_rental_started_at": c.first_rental_started_at.isoformat() if c.first_rental_started_at else None,
+            "last_login": c.last_login.isoformat() if c.last_login else None,
+            "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+            "rentals_count": n_rentals,
+            "last_rental_at": last_rental.isoformat() if last_rental else None,
+        })
+
+    synced_total = (await db.execute(select(func.count(Customer.id)))).scalar() or 0
+    return {
+        "total": total,
+        "synced_total": synced_total,
+        "limit": limit,
+        "offset": offset,
+        "items": items,
+    }
+
+
+@app.get("/api/v1/users/{user_id}", status_code=status.HTTP_200_OK, tags=["Users"])
+async def get_user_detail(
+    user_id: int,
+    refresh: bool = False,
+    db: AsyncSession = Depends(get_db),
+):
+    """Full user profile mirroring legacy's detail card, plus rental activity.
+    refresh=true pulls the latest /dashboard/customers/{id} first (read-only)."""
+    if refresh:
+        try:
+            await LegacyFleetSyncer.sync_customer_detail(db, user_id)
+        except Exception:
+            pass
+
+    c = await db.get(Customer, user_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    stats = (await db.execute(
+        select(
+            func.count(Rental.id),
+            func.max(Rental.started_at),
+            func.min(Rental.started_at),
+        ).where(Rental.customer_id == user_id)
+    )).one()
+    rentals_count, last_rental_at, first_rental_at = stats
+
+    rentals = (await db.execute(
+        select(Rental)
+        .where(Rental.customer_id == user_id)
+        .order_by(desc(Rental.started_at))
+        .limit(8)
+    )).scalars().all()
+    bike_ids = {r.bike_id for r in rentals if r.bike_id}
+    bikes = {}
+    if bike_ids:
+        bikes = {
+            b.id: b for b in
+            (await db.execute(select(Bike).where(Bike.id.in_(list(bike_ids))))).scalars().all()
+        }
+
+    recent = []
+    for r in rentals:
+        b = bikes.get(r.bike_id)
+        item = _serialize_rental(r)
+        item["bike_name"] = b.name if b else None
+        recent.append(item)
+
+    return {
+        "id": c.id,
+        "name": " ".join(x for x in [c.first_name, c.last_name] if x) or None,
+        "first_name": (c.first_name or "").strip() or None,
+        "last_name": (c.last_name or "").strip() or None,
+        "email": c.email,
+        "phone": c.phone,
+        "account_status": c.account_status,
+        "suspension_reason": c.suspension_reason,
+        "suspension_code": c.suspension_code,
+        "suspension_notes": c.suspension_notes,
+        "email_verified": bool(c.email_verified),
+        "phone_verified": bool(c.phone_verified),
+        "identity_verified": bool(c.identity_verified),
+        "identity_verification_status": c.identity_verification_status,
+        "registration_status": c.registration_status,
+        "home_branch_id": c.home_branch_id,
+        "partner_name": (c.partner_name or "").strip() or None,
+        "outstanding_debt": c.outstanding_debt,
+        "date_of_birth": c.date_of_birth.isoformat() if c.date_of_birth else None,
+        "signed_terms": c.signed_terms,
+        "received_helmet_vest": c.received_helmet_vest,
+        "notifications_on": bool(c.email_updates) or bool(c.text_updates),
+        "email_updates": c.email_updates,
+        "text_updates": c.text_updates,
+        "commands_blocked": c.commands_blocked,
+        "registered_at": c.registered_at.isoformat() if c.registered_at else None,
+        "first_rental_started_at": c.first_rental_started_at.isoformat() if c.first_rental_started_at else None,
+        "last_login": c.last_login.isoformat() if c.last_login else None,
+        "rentals_count": rentals_count or 0,
+        "last_rental_at": last_rental_at.isoformat() if last_rental_at else None,
+        "first_rental_at": first_rental_at.isoformat() if first_rental_at else None,
+        "recent_rentals": recent,
+    }
+
+
+@app.get("/api/v1/rentals/feed", status_code=status.HTTP_200_OK, tags=["Rentals"])
+async def get_rentals_feed(limit: int = 50, db: AsyncSession = Depends(get_db)):
+    """The latest rentals as they happen: ACTIVE first, then newest starts.
+    Enriched with bike name, customer name/email, and a live duration for
+    active trips — the supervisor's real-time rentals feed."""
+    limit = min(max(limit, 1), 200)
+    cache_key = f"rentals-feed:{limit}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    result = await db.execute(
+        select(Rental)
+        .order_by(desc(Rental.status == "ACTIVE"), desc(Rental.started_at))
+        .limit(limit)
+    )
+    rentals = result.scalars().all()
+
+    bike_ids = {r.bike_id for r in rentals if r.bike_id}
+    cust_ids = {r.customer_id for r in rentals if r.customer_id}
+    bikes = {}
+    if bike_ids:
+        bikes = {
+            b.id: b for b in
+            (await db.execute(select(Bike).where(Bike.id.in_(list(bike_ids))))).scalars().all()
+        }
+    customers = {}
+    if cust_ids:
+        customers = {
+            c.id: c for c in
+            (await db.execute(select(Customer).where(Customer.id.in_(list(cust_ids))))).scalars().all()
+        }
+
+    now = datetime.utcnow()
+    items = []
+    active_count = 0
+    for r in rentals:
+        item = _serialize_rental(r)
+        b = bikes.get(r.bike_id)
+        c = customers.get(r.customer_id)
+        item["bike_name"] = b.name if b else None
+        item["customer_name"] = " ".join(
+            x for x in [(c.first_name if c else None), (c.last_name if c else None)] if x
+        ) or None
+        item["customer_email"] = c.email if c else None
+        if r.status == "ACTIVE":
+            active_count += 1
+            item["duration_minutes_live"] = (
+                int((now - r.started_at).total_seconds() // 60) if r.started_at else None
+            )
+        else:
+            item["duration_minutes_live"] = r.duration_minutes
+        items.append(item)
+
+    return _cache_set(cache_key, {
+        "active_count": active_count,
+        "generated_at": now.isoformat(),
+        "items": items,
+    })
+
+
 @app.get("/api/v1/rentals", status_code=status.HTTP_200_OK, tags=["Rentals"])
 async def list_rentals(
     status_filter: Optional[str] = None,
@@ -1654,6 +1969,301 @@ async def get_bike_activity(bike_id: int, limit: int = 50, db: AsyncSession = De
         })
 
     return {"bike_id": bike_id, "total_events": len(timeline), "timeline": timeline}
+
+
+# ============================================================
+# 7.d DERIVED INSIGHTS (race-strategy layer)
+# ============================================================
+from app.services.insights import (  # noqa: E402
+    refresh_insights,
+    FLAG_SLA_MINUTES,
+    FORECAST_HOURS,
+    STOCKOUT_THRESHOLD,
+)
+from collections import defaultdict  # noqa: E402
+
+BELIEVED_STATES = [
+    "FLAGGED_COLLECT", "FLAGGED_INSPECT", "FLAGGED_SERVICE_ON_SITE",
+    "ADMIN_DOCKED", "IN_TRANSIT", "RENTABLE", "DOCKED_UNRENTABLE",
+    "LOST_SUSPECT", "ABANDONED_SUSPECT", "IDLE_UNDOCKED", "OFFLINE", "IDLE",
+]
+
+
+@app.get("/api/v1/insights/bikes", status_code=status.HTTP_200_OK, tags=["Insights"])
+async def get_bike_insights(
+    state: Optional[str] = None,
+    anomalies_only: bool = False,
+    min_confidence: float = 0.0,
+    search: Optional[str] = None,
+    limit: int = 100,
+    db: AsyncSession = Depends(get_db),
+):
+    """Pillar 1/4 — believed state, confidence, health and anomalies per bike."""
+    limit = min(max(limit, 1), 500)
+    stmt = select(BikeInsight)
+    if state and state.upper() != "ALL":
+        stmt = stmt.where(BikeInsight.believed_state == state.upper())
+    if min_confidence > 0:
+        stmt = stmt.where(BikeInsight.confidence >= min_confidence)
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        stmt = stmt.where(or_(BikeInsight.bike_name.ilike(like), cast(BikeInsight.bike_id, String).ilike(like)))
+    rows = (await db.execute(stmt.order_by(desc(BikeInsight.anomaly_score), BikeInsight.bike_name).limit(limit))).scalars().all()
+    if anomalies_only:
+        rows = [r for r in rows if json.loads(r.anomalies or "[]")]
+
+    dist_rows = (await db.execute(
+        select(BikeInsight.believed_state, func.count(BikeInsight.bike_id))
+        .group_by(BikeInsight.believed_state)
+    )).all()
+    distribution = {s: n for s, n in dist_rows}
+    changed = (await db.execute(
+        select(func.count(BikeInsight.bike_id))
+        .where(BikeInsight.prev_state.isnot(None), BikeInsight.prev_state != BikeInsight.believed_state)
+    )).scalar() or 0
+
+    return {
+        "distribution": distribution,
+        "changed_since_last": changed,
+        "total": sum(distribution.values()),
+        "items": [
+            {
+                "bike_id": r.bike_id,
+                "bike_name": r.bike_name,
+                "believed_state": r.believed_state,
+                "confidence": r.confidence,
+                "health_score": r.health_score,
+                "anomaly_score": r.anomaly_score,
+                "signals": json.loads(r.signals or "[]"),
+                "anomalies": json.loads(r.anomalies or "[]"),
+                "flag_type": r.flag_type,
+                "is_in_rental": bool(r.is_in_rental),
+                "battery_pct": r.battery_pct,
+                "is_online": bool(r.is_online),
+                "service_state_code": r.service_state_code,
+                "station_id": r.station_id,
+                "coordinates": {"lat": r.last_lat, "lng": r.last_lng} if r.last_lat is not None else None,
+                "address": r.address,
+                "prev_state": r.prev_state,
+                "state_changed_at": r.state_changed_at.isoformat() if r.state_changed_at else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.get("/api/v1/insights/bikes/{bike_id}", status_code=status.HTTP_200_OK, tags=["Insights"])
+async def get_bike_insight(bike_id: int, db: AsyncSession = Depends(get_db)):
+    r = await db.get(BikeInsight, bike_id)
+    if not r:
+        raise HTTPException(status_code=404, detail="No insight for this bike yet")
+    return {
+        "bike_id": r.bike_id,
+        "bike_name": r.bike_name,
+        "believed_state": r.believed_state,
+        "confidence": r.confidence,
+        "health_score": r.health_score,
+        "anomaly_score": r.anomaly_score,
+        "signals": json.loads(r.signals or "[]"),
+        "anomalies": json.loads(r.anomalies or "[]"),
+        "evidence": json.loads(r.evidence or "[]"),
+        "flag_type": r.flag_type,
+        "prev_state": r.prev_state,
+        "state_changed_at": r.state_changed_at.isoformat() if r.state_changed_at else None,
+        "computed_at": r.computed_at.isoformat() if r.computed_at else None,
+    }
+
+
+@app.get("/api/v1/insights/fleet", status_code=status.HTTP_200_OK, tags=["Insights"])
+async def get_fleet_insights(db: AsyncSession = Depends(get_db)):
+    """Pillar 4 — fleet anomaly feed + telemetry-stream health."""
+    now = datetime.utcnow()
+    dist_rows = (await db.execute(
+        select(BikeInsight.believed_state, func.count(BikeInsight.bike_id))
+        .group_by(BikeInsight.believed_state)
+    )).all()
+    distribution = {s: n for s, n in dist_rows}
+
+    anomaly_counts = defaultdict(int)
+    top = []
+    for r in (await db.execute(
+        select(BikeInsight).where(BikeInsight.anomaly_score > 0)
+        .order_by(desc(BikeInsight.anomaly_score)).limit(30)
+    )).scalars().all():
+        for a in json.loads(r.anomalies or "[]"):
+            anomaly_counts[a] += 1
+        top.append({
+            "bike_id": r.bike_id, "bike_name": r.bike_name,
+            "believed_state": r.believed_state, "health_score": r.health_score,
+            "anomaly_score": r.anomaly_score, "anomalies": json.loads(r.anomalies or "[]"),
+            "station_id": r.station_id,
+        })
+
+    # telemetry-stream health: last 24h volume vs the 7-day daily mean
+    daily = (await db.execute(
+        select(func.date(FleetEvent.source_timestamp).label("d"), func.count(FleetEvent.id))
+        .where(FleetEvent.source_timestamp >= now - timedelta(days=7))
+        .group_by("d")
+    )).all()
+    volumes = {str(d): n for d, n in daily}
+    last24 = (await db.execute(
+        select(func.count(FleetEvent.id)).where(FleetEvent.source_timestamp >= now - timedelta(hours=24))
+    )).scalar() or 0
+    prior = [v for d, v in volumes.items() if d < now.date().isoformat()]
+    baseline = (sum(prior) / len(prior)) if prior else 0
+    ratio = round(last24 / baseline, 2) if baseline else None
+
+    return {
+        "distribution": distribution,
+        "total": sum(distribution.values()),
+        "anomaly_counts": dict(sorted(anomaly_counts.items(), key=lambda kv: -kv[1])),
+        "top_anomalies": top,
+        "stream_health": {
+            "last_24h_events": last24,
+            "daily_baseline": int(baseline),
+            "ratio": ratio,
+            "status": "OK" if (ratio is None or ratio >= 0.5) else "DROPOUT_SUSPECT",
+            "daily_volumes": volumes,
+        },
+    }
+
+
+@app.get("/api/v1/insights/sla", status_code=status.HTTP_200_OK, tags=["Insights"])
+async def get_flag_sla(
+    breached_only: bool = False,
+    limit: int = 200,
+    db: AsyncSession = Depends(get_db),
+):
+    """Pillar 2 — aging/SLA for every open support flag."""
+    limit = min(max(limit, 1), 500)
+    stmt = select(FlagSla)
+    if breached_only:
+        stmt = stmt.where(FlagSla.breached.is_(True))
+    rows = (await db.execute(
+        stmt.order_by(desc(FlagSla.critical), desc(FlagSla.age_minutes)).limit(limit)
+    )).scalars().all()
+    all_rows = (await db.execute(select(FlagSla))).scalars().all()
+    return {
+        "summary": {
+            "open": len(all_rows),
+            "breached": sum(1 for r in all_rows if r.breached),
+            "critical": sum(1 for r in all_rows if r.critical),
+            "untouched": sum(1 for r in all_rows if r.action_count == 0),
+            "sla_minutes": FLAG_SLA_MINUTES,
+        },
+        "items": [
+            {
+                "bike_id": r.bike_id,
+                "bike_name": r.bike_name,
+                "flag_type": r.flag_type,
+                "opened_at": r.opened_at.isoformat() if r.opened_at else None,
+                "age_minutes": r.age_minutes,
+                "age_hours": round((r.age_minutes or 0) / 60.0, 1),
+                "sla_minutes": r.sla_minutes,
+                "breached": bool(r.breached),
+                "critical": bool(r.critical),
+                "action_count": r.action_count,
+                "service_state_code": r.service_state_code,
+                "station_id": r.station_id,
+            }
+            for r in rows
+        ],
+    }
+
+
+@app.get("/api/v1/insights/stations/forecast", status_code=status.HTTP_200_OK, tags=["Insights"])
+async def get_station_forecasts(
+    alerts_only: bool = False,
+    limit: int = 100,
+    db: AsyncSession = Depends(get_db),
+):
+    """Pillar 3 — demand curve + projected stockout/overcapacity per station."""
+    limit = min(max(limit, 1), 200)
+    rows = (await db.execute(select(StationForecast))).scalars().all()
+    alerts = [r for r in rows if r.stockout_at or r.overcapacity_at]
+    rows.sort(key=lambda r: (r.stockout_at is None, r.stockout_at or datetime.max))
+    selected = alerts if alerts_only else rows[:limit]
+    return {
+        "summary": {
+            "stations": len(rows),
+            "stockout_alerts": sum(1 for r in rows if r.stockout_at),
+            "overcapacity_alerts": sum(1 for r in rows if r.overcapacity_at),
+            "horizon_hours": FORECAST_HOURS,
+            "stockout_threshold": STOCKOUT_THRESHOLD,
+        },
+        "items": [
+            {
+                "station_id": r.station_id,
+                "name": r.name,
+                "total_docks": r.total_docks,
+                "occupied_now": r.occupied_now,
+                "rentable_now": r.rentable_now,
+                "stockout_at": r.stockout_at.isoformat() if r.stockout_at else None,
+                "overcapacity_at": r.overcapacity_at.isoformat() if r.overcapacity_at else None,
+                "already_low": bool(r.already_low),
+                "confidence": r.confidence,
+                "history_rentals": r.history_rentals,
+                "forecast": json.loads(r.forecast or "[]"),
+                "computed_at": r.computed_at.isoformat() if r.computed_at else None,
+            }
+            for r in selected
+        ],
+    }
+
+
+@app.post("/api/v1/insights/refresh", status_code=status.HTTP_200_OK, tags=["Insights"])
+async def refresh_insights_now(forecasts: bool = True, db: AsyncSession = Depends(get_db)):
+    """Recompute the derived layer on demand."""
+    return await refresh_insights(db, forecasts=forecasts)
+
+
+@app.get("/api/v1/replay", status_code=status.HTTP_200_OK, tags=["Insights"])
+async def replay_entity(
+    entity_type: str = "bike",
+    entity_id: str = "",
+    hours: int = 24,
+    limit: int = 500,
+    db: AsyncSession = Depends(get_db),
+):
+    """Pillar 5 — session replay: chronological event timeline for a bike or
+    station over a window, with positions, for scrub-style review."""
+    hours = min(max(hours, 1), 24 * 14)
+    limit = min(max(limit, 1), 1000)
+    since = datetime.utcnow() - timedelta(hours=hours)
+    stmt = select(FleetEvent).where(FleetEvent.source_timestamp >= since)
+    if entity_type == "bike":
+        stmt = stmt.where(FleetEvent.entity_id == str(entity_id))
+    else:
+        stmt = stmt.where(FleetEvent.payload.like(f'%"stationId": {entity_id},%'))
+    events = (await db.execute(stmt.order_by(FleetEvent.source_timestamp.desc()).limit(limit))).scalars().all()
+
+    timeline = []
+    for ev in events:
+        try:
+            payload = json.loads(ev.payload) if ev.payload else {}
+        except Exception:
+            payload = {}
+        pos = payload.get("pos") or {}
+        timeline.append({
+            "id": ev.id,
+            "event_type": ev.event_type,
+            "message": payload.get("message"),
+            "station_id": payload.get("stationId"),
+            "rental_id": payload.get("rentalId"),
+            "customer_id": payload.get("customerId"),
+            "lat": pos.get("lat"),
+            "lng": pos.get("lon") or pos.get("lng"),
+            "timestamp": ev.source_timestamp.isoformat() if ev.source_timestamp else None,
+        })
+    positions = [{"lat": t["lat"], "lng": t["lng"], "at": t["timestamp"]} for t in timeline if t["lat"] is not None]
+    return {
+        "entity_type": entity_type,
+        "entity_id": entity_id,
+        "hours": hours,
+        "events": len(timeline),
+        "positions": len(positions),
+        "timeline": timeline,
+    }
 
 
 # ============================================================

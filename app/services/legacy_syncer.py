@@ -159,6 +159,7 @@ class LegacyFleetSyncer:
         await cls.sync_stations(db)
         await cls._sync_recent_vehicles(db)
         await cls.sync_rentals_delta(db, broadcast_callback=broadcast_callback)
+        await cls.sync_customers_delta(db)
         await cls.sync_active_rentals(
             db,
             max_bikes=max(1, int(getattr(settings, "ACTIVE_RENTAL_SYNC_MAX_BIKES", 10))),
@@ -174,6 +175,7 @@ class LegacyFleetSyncer:
         await cls.sync_event_stream(db, broadcast_callback=broadcast_callback)
         await cls.sync_station_details_sweep(db)
         await cls.sync_flag_events_sweep(db)
+        await cls.sync_customers_backfill(db)
         await cls.prune_rental_tracks(db)
         await cls.prune_fleet_events(db)
         await cls.prune_rentals(db)
@@ -1488,6 +1490,191 @@ class LegacyFleetSyncer:
                 logger.warning(f"Flag events backfill failed for bike {b.id}: {e}")
         logger.info(f"✅ Flag events backfill: {refreshed}/{len(slice_bikes)} flagged bikes (stalest first)")
         return {"refreshed": refreshed, "slice": len(slice_bikes)}
+
+    # ---------- CUSTOMERS (support/ops users) ----------
+    CUSTOMERS_PAGE_SIZE = 200
+    CUSTOMERS_DELTA_PAGES = 1
+    CUSTOMERS_BACKFILL_PAGES = 10
+    CUSTOMERS_BACKFILL_CURSOR = "customers_backfill_cursor"
+
+    @staticmethod
+    def _coerce_str(value, limit: int = 255):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return value[:limit]
+        if isinstance(value, dict):
+            text = value.get("reason") or value.get("reasonCode")
+            return (str(text)[:limit] if text else None)
+        return str(value)[:limit]
+
+    @staticmethod
+    def _coerce_float(value):
+        if isinstance(value, dict):
+            value = value.get("amountOwed")
+        try:
+            return float(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _coerce_bool(value):
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "verified", "success")
+        return bool(value)
+
+    @classmethod
+    def _apply_customer(cls, cust: Customer, c: dict):
+        cust.first_name = cls._coerce_str(c.get("firstName"), 100)
+        cust.last_name = cls._coerce_str(c.get("lastName"), 100)
+        cust.email = cls._coerce_str(c.get("email"))
+        cust.phone = cls._coerce_str(c.get("phone"), 40)
+        cust.account_status = cls._coerce_str(c.get("accountStatus"), 30)
+        sr = c.get("suspensionReason")
+        if isinstance(sr, dict):
+            cust.suspension_code = cls._coerce_str(sr.get("reasonCode"), 40)
+            cust.suspension_notes = cls._coerce_str(sr.get("notes"), 1000)
+            cust.suspension_reason = cls._coerce_str(
+                sr.get("notes") or sr.get("reason") or sr.get("reasonCode")
+            )
+        else:
+            cust.suspension_reason = cls._coerce_str(sr)
+            cust.suspension_code = None
+            cust.suspension_notes = None
+        cust.email_verified = cls._coerce_bool(c.get("emailVerified"))
+        cust.phone_verified = cls._coerce_bool(c.get("phoneVerified"))
+        cust.identity_verified = cls._coerce_bool(c.get("identityVerified"))
+        cust.identity_verification_status = cls._coerce_str(c.get("identityVerificationStatus"), 40)
+        cust.home_branch_id = c.get("homeBranchId") if isinstance(c.get("homeBranchId"), int) else None
+        cust.partner_name = cls._coerce_str(c.get("partnerName", "").strip() if isinstance(c.get("partnerName"), str) else c.get("partnerName"), 100)
+        cust.outstanding_debt = cls._coerce_float(c.get("outstandingDebt"))
+        cust.date_of_birth = cls._parse_dt(c.get("dateOfBirth"))
+        cust.signed_terms = cls._coerce_bool(c.get("signedTerms"))
+        cust.received_helmet_vest = cls._coerce_bool(c.get("recievedHelmetAndVest"))
+        cust.registration_status = cls._coerce_str(c.get("registrationStatus"), 40)
+        cust.email_updates = cls._coerce_bool(c.get("emailUpdates"))
+        cust.text_updates = cls._coerce_bool(c.get("textUpdates"))
+        cust.commands_blocked = cls._coerce_bool(c.get("commandsBlocked"))
+        cust.registered_at = cls._parse_dt(c.get("createdAt"))
+        cust.first_rental_started_at = cls._parse_dt(c.get("firstRentalStartedAt"))
+        cust.last_login = cls._parse_dt(c.get("lastLogin"))
+        cust.updated_at = cls._parse_dt(c.get("updatedAt")) or datetime.utcnow()
+
+    @classmethod
+    async def sync_customers_delta(cls, db: AsyncSession, max_pages: int = None) -> Dict:
+        """Newest-updated customers (sorted updatedAt desc) — catches new
+        registrations, suspensions and verification changes each cycle."""
+        max_pages = max_pages or cls.CUSTOMERS_DELTA_PAGES
+        url = f"{LegacyConfig.BASE}/dashboard/customers"
+        total = 0
+        try:
+          for page in range(max_pages):
+            async with cls._get_fetch_semaphore():
+                resp = await request_with_auth_retry("GET", url, params={
+                    "size": cls.CUSTOMERS_PAGE_SIZE,
+                    "sort": "updatedAt,desc",
+                    "skipCount": "true",
+                })
+            if resp.status_code != 200:
+                logger.warning(f"Customer delta sync failed: {resp.status_code}")
+                break
+            data = resp.json().get("data") or []
+            if not data:
+                break
+            async with cls._get_write_lock():
+                for c in data:
+                    cid = c.get("id")
+                    if not cid:
+                        continue
+                    cust = await db.get(Customer, cid)
+                    if not cust:
+                        cust = Customer(id=cid)
+                        db.add(cust)
+                    cls._apply_customer(cust, c)
+                await db.commit()
+            total += len(data)
+            break  # one page is enough for the delta
+        except Exception as e:
+            await db.rollback()
+            logger.warning(f"Customer delta sync error (isolated): {e}")
+        if total:
+            logger.info(f"✅ Customer delta: {total} rows")
+        return {"synced": total}
+
+    @classmethod
+    async def sync_customers_backfill(cls, db: AsyncSession, max_pages: int = None) -> Dict:
+        """Historical customer sweep via the id cursor (default sort is id desc,
+        so nextCursor is an id). Runs in full_sync; resumes until exhausted."""
+        max_pages = max_pages or cls.CUSTOMERS_BACKFILL_PAGES
+        saved = await cls._get_state(db, cls.CUSTOMERS_BACKFILL_CURSOR)
+        if saved == "DONE":
+            return {"synced": 0, "done": True}
+        cursor = saved or None
+        url = f"{LegacyConfig.BASE}/dashboard/customers"
+        total = 0
+        done = False
+        for _ in range(max_pages):
+            params = {"size": cls.CUSTOMERS_PAGE_SIZE, "skipCount": "true"}
+            if cursor:
+                params["cursor"] = cursor
+            async with cls._get_fetch_semaphore():
+                resp = await request_with_auth_retry("GET", url, params=params)
+            if resp.status_code != 200:
+                logger.warning(f"Customer backfill failed: {resp.status_code}")
+                break
+            body = resp.json()
+            data = body.get("data") or []
+            if not data:
+                done = True
+                break
+            async with cls._get_write_lock():
+                for c in data:
+                    cid = c.get("id")
+                    if not cid:
+                        continue
+                    cust = await db.get(Customer, cid)
+                    if not cust:
+                        cust = Customer(id=cid)
+                        db.add(cust)
+                    cls._apply_customer(cust, c)
+                await db.commit()
+            total += len(data)
+            next_cursor = body.get("nextCursor")
+            if not body.get("hasMore") or not next_cursor or str(next_cursor) == str(cursor):
+                done = True
+                break
+            cursor = next_cursor
+            await cls._set_state(db, cls.CUSTOMERS_BACKFILL_CURSOR, str(cursor))
+        if done:
+            await cls._set_state(db, cls.CUSTOMERS_BACKFILL_CURSOR, "DONE")
+        logger.info(f"✅ Customer backfill: {total} rows (done={done})")
+        return {"synced": total, "done": done}
+
+    @classmethod
+    async def sync_customer_detail(cls, db: AsyncSession, customer_id: int) -> Optional[dict]:
+        """GET /dashboard/customers/{id} (read-only) and apply the full profile."""
+        resp = await request_with_auth_retry(
+            "GET", f"{LegacyConfig.BASE}/dashboard/customers/{customer_id}"
+        )
+        if resp.status_code != 200:
+            logger.warning(f"Customer detail fetch failed for {customer_id}: {resp.status_code}")
+            return None
+        payload = resp.json()
+        c = payload.get("data") if isinstance(payload, dict) and "data" in payload else payload
+        if not isinstance(c, dict) or not c.get("id"):
+            return None
+        async with DB_WRITE_LOCK:
+            cust = await db.get(Customer, customer_id)
+            if not cust:
+                cust = Customer(id=customer_id)
+                db.add(cust)
+            cls._apply_customer(cust, c)
+            await db.commit()
+        return c
 
     # ---------- RENTAL HISTORY ----------
     @classmethod

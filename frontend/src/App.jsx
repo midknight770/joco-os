@@ -9,8 +9,33 @@ import LowBatteryDrawer from "./components/LowBatteryDrawer.jsx";
 import AuditDrawer from "./components/AuditDrawer.jsx";
 import FlagQueueDrawer from "./components/FlagQueueDrawer.jsx";
 import TripWatchDrawer from "./components/TripWatchDrawer.jsx";
+import UserDrawer from "./components/UserDrawer.jsx";
+import OpsIntel from "./components/OpsIntel.jsx";
+import StatusRail from "./components/StatusRail.jsx";
+import { formatWhen } from "./utils/geo.js";
 
 const API_BASE = "/api/v1";
+
+const adminDockFilterBtn = (active) => ({
+  padding: "5px 10px",
+  borderRadius: "8px",
+  border: `1px solid ${active ? "#d14d41" : "rgba(206, 205, 195,0.1)"}`,
+  backgroundColor: active ? "rgba(209, 77, 65,0.15)" : "transparent",
+  color: active ? "#d14d41" : "#9b9587",
+  fontSize: "11px",
+  fontWeight: 700,
+  cursor: "pointer",
+});
+
+const fmtDur = (mins) => {
+  if (mins == null) return "—";
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h < 24) return `${h}h ${m}m`;
+  const d = Math.floor(h / 24);
+  return `${d}d ${h % 24}h`;
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("map");
@@ -22,7 +47,18 @@ export default function App() {
   const [flagQueue, setFlagQueue] = useState(null);
   const [tripWatch, setTripWatch] = useState(null);
   const [misplacedBikes, setMisplacedBikes] = useState([]);
-  const [maintenanceTickets, setMaintenanceTickets] = useState([]);
+  const [rentalsFeed, setRentalsFeed] = useState(null);
+  const [rentalStatusFilter, setRentalStatusFilter] = useState("all");
+  const [adminDockFilter, setAdminDockFilter] = useState("all");
+  const misplacedOnlyCount = useMemo(
+    () => misplacedBikes.filter((m) => m.misplaced).length,
+    [misplacedBikes]
+  );
+  const visibleRentalItems = useMemo(() => {
+    const items = rentalsFeed?.items || [];
+    if (rentalStatusFilter === "all") return items;
+    return items.filter((r) => r.status === rentalStatusFilter.toUpperCase());
+  }, [rentalsFeed, rentalStatusFilter]);
   const [parityAudit, setParityAudit] = useState(null);
   const [rentableSummary, setRentableSummary] = useState(null);
 
@@ -107,13 +143,32 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
 
-  const [newTicket, setNewTicket] = useState({
-    bike_name: "GRPH6B",
-    mechanic_name: "Marcus",
-    fix_type: "CHAIN",
-    parts_replaced: "KMC Heavy Duty Chain",
-    notes: "Tuned tension, road tested",
-  });
+  const [usersFeed, setUsersFeed] = useState(null);
+  const [selectedUser, setSelectedUser] = useState(null);
+  const [railOpen, setRailOpen] = useState(true);
+  const [userSearch, setUserSearch] = useState("");
+  const [userStatusFilter, setUserStatusFilter] = useState("all");
+  const [userLimit, setUserLimit] = useState(50);
+
+  useEffect(() => {
+    let cancelled = false;
+    const t = setTimeout(() => {
+      const params = new URLSearchParams();
+      if (userSearch.trim()) params.set("search", userSearch.trim());
+      if (userStatusFilter !== "all") params.set("status_filter", userStatusFilter);
+      params.set("limit", String(userLimit));
+      fetch(`${API_BASE}/users?` + params.toString())
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!cancelled && d) setUsersFeed(d);
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [userSearch, userStatusFilter, userLimit]);
 
   const fetchData = async () => {
     setLoading(true);
@@ -157,9 +212,6 @@ export default function App() {
       getJson(`${API_BASE}/fleet/misplaced`).then((d) => {
         if (Array.isArray(d)) setMisplacedBikes(d);
       }),
-      getJson(`${API_BASE}/maintenance/recent`).then((d) => {
-        if (Array.isArray(d)) setMaintenanceTickets(d);
-      }),
       getJson(`${API_BASE}/fleet/parity-audit`).then((d) => {
         if (d) setParityAudit(d);
       }),
@@ -177,6 +229,9 @@ export default function App() {
       }),
       getJson(`${API_BASE}/fleet/flag-queue`).then((d) => {
         if (d) setFlagQueue(d);
+      }),
+      getJson(`${API_BASE}/rentals/feed?limit=50`).then((d) => {
+        if (d) setRentalsFeed(d);
       }),
       getJson(`${API_BASE}/fleet/trip-watch`).then((d) => {
         if (d) setTripWatch(d);
@@ -337,21 +392,6 @@ export default function App() {
     }
   };
 
-  const handleSubmitTicket = async (e) => {
-    e.preventDefault();
-    try {
-      const res = await fetch(`${API_BASE}/maintenance/tickets`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(newTicket),
-      });
-      if (res.ok) {
-        fetchData();
-        alert(`✔ Repair logged & pinned as Local Truth for Bike ${newTicket.bike_name}!`);
-      }
-    } catch (e) {}
-  };
-
   const activeDiscrepancies = useMemo(() => {
     return vehicles.filter((v) => v.has_contradiction || v.is_admin_locked);
   }, [vehicles]);
@@ -396,7 +436,7 @@ export default function App() {
       style={{
         height: "100vh",
         width: "100vw",
-        backgroundColor: "#0A0D0F",
+        backgroundColor: "#100f0f",
         color: "#FFFFFF",
         fontFamily:
           "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
@@ -416,9 +456,9 @@ export default function App() {
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 80,
-            background: "rgba(15,23,42,0.95)",
+            background: "rgba(28, 27, 26,0.95)",
             border: "1px solid #334155",
-            color: "#E2E8F0",
+            color: "#cecdc3",
             padding: "8px 18px",
             borderRadius: "999px",
             fontSize: "12px",
@@ -433,10 +473,10 @@ export default function App() {
       <header
         style={{
           flexShrink: 0,
-          height: "64px",
-          borderBottom: "1px solid rgba(255,255,255,0.08)",
-          backgroundColor: "#12161A",
-          padding: "0 24px",
+          height: "56px",
+          borderBottom: "1px solid var(--jo-border)",
+          backgroundColor: "var(--jo-bg)",
+          padding: "0 20px",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
@@ -449,13 +489,13 @@ export default function App() {
               width: "36px",
               height: "36px",
               borderRadius: "10px",
-              backgroundColor: "rgba(212,255,0,0.1)",
-              border: "1px solid rgba(212,255,0,0.3)",
+              backgroundColor: "rgba(237, 180, 73,0.1)",
+              border: "1px solid rgba(237, 180, 73,0.3)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              color: "#D4FF00",
-              fontWeight: "900",
+              color: "#edb449",
+              fontWeight: 700,
               fontSize: "18px",
             }}
           >
@@ -466,7 +506,7 @@ export default function App() {
               <h1
                 style={{
                   fontSize: "17px",
-                  fontWeight: "800",
+                  fontWeight: 650,
                   margin: 0,
                   letterSpacing: "-0.5px",
                 }}
@@ -477,14 +517,16 @@ export default function App() {
                 style={{
                   padding: "2px 7px",
                   fontSize: "9px",
-                  fontWeight: "bold",
-                  borderRadius: "999px",
-                  backgroundColor: "#D4FF00",
-                  color: "#000000",
+                  fontWeight: 700,
+                  borderRadius: "6px",
+                  backgroundColor: "rgba(237, 180, 73,0.12)",
+                  border: "1px solid rgba(237, 180, 73,0.28)",
+                  color: "#edb449",
                   textTransform: "uppercase",
+                  letterSpacing: "0.08em",
                 }}
               >
-                LIVE RADAR
+                Live Radar
               </span>
             </div>
           </div>
@@ -494,10 +536,10 @@ export default function App() {
           style={{
             display: "flex",
             alignItems: "center",
-            backgroundColor: "#181D24",
+            backgroundColor: "#282726",
             padding: "3px",
             borderRadius: "12px",
-            border: "1px solid rgba(255,255,255,0.06)",
+            border: "1px solid rgba(206, 205, 195,0.06)",
             gap: "4px",
           }}
         >
@@ -507,11 +549,11 @@ export default function App() {
               padding: "7px 12px",
               borderRadius: "9px",
               fontSize: "11px",
-              fontWeight: "bold",
+              fontWeight: 600,
               cursor: "pointer",
               border: "none",
-              backgroundColor: activeTab === "map" ? "#D4FF00" : "transparent",
-              color: activeTab === "map" ? "#000000" : "#8A96A3",
+              backgroundColor: activeTab === "map" ? "#edb449" : "transparent",
+              color: activeTab === "map" ? "#000000" : "#9b9587",
             }}
           >
             🗺️ Live Map
@@ -522,11 +564,11 @@ export default function App() {
               padding: "7px 12px",
               borderRadius: "9px",
               fontSize: "11px",
-              fontWeight: "bold",
+              fontWeight: 600,
               cursor: "pointer",
               border: "none",
-              backgroundColor: activeTab === "stations" ? "#D4FF00" : "transparent",
-              color: activeTab === "stations" ? "#000000" : "#8A96A3",
+              backgroundColor: activeTab === "stations" ? "#edb449" : "transparent",
+              color: activeTab === "stations" ? "#000000" : "#9b9587",
             }}
           >
             ⚡ Stations ({stations.length})
@@ -537,14 +579,29 @@ export default function App() {
               padding: "7px 12px",
               borderRadius: "9px",
               fontSize: "11px",
-              fontWeight: "bold",
+              fontWeight: 600,
               cursor: "pointer",
               border: "none",
-              backgroundColor: activeTab === "fleet" ? "#D4FF00" : "transparent",
-              color: activeTab === "fleet" ? "#000000" : "#8A96A3",
+              backgroundColor: activeTab === "fleet" ? "#edb449" : "transparent",
+              color: activeTab === "fleet" ? "#000000" : "#9b9587",
             }}
           >
             🚲 Fleet ({vehicles.length})
+          </button>
+          <button
+            onClick={() => setActiveTab("rentals")}
+            style={{
+              padding: "7px 12px",
+              borderRadius: "9px",
+              fontSize: "11px",
+              fontWeight: 600,
+              cursor: "pointer",
+              border: "none",
+              backgroundColor: activeTab === "rentals" ? "#edb449" : "transparent",
+              color: activeTab === "rentals" ? "#000000" : "#9b9587",
+            }}
+          >
+            🔄 Rentals ({rentalsFeed?.active_count ?? 0} live)
           </button>
           <button
             onClick={() => setActiveTab("misplaced")}
@@ -552,29 +609,44 @@ export default function App() {
               padding: "7px 12px",
               borderRadius: "9px",
               fontSize: "11px",
-              fontWeight: "bold",
+              fontWeight: 600,
               cursor: "pointer",
               border: "none",
-              backgroundColor: activeTab === "misplaced" ? "#D4FF00" : "transparent",
-              color: activeTab === "misplaced" ? "#000000" : "#8A96A3",
+              backgroundColor: activeTab === "misplaced" ? "#edb449" : "transparent",
+              color: activeTab === "misplaced" ? "#000000" : "#9b9587",
             }}
           >
             📍 Admin Dock ({misplacedBikes.length})
           </button>
           <button
-            onClick={() => setActiveTab("maintenance")}
+            onClick={() => setActiveTab("users")}
             style={{
               padding: "7px 12px",
               borderRadius: "9px",
               fontSize: "11px",
-              fontWeight: "bold",
+              fontWeight: 600,
               cursor: "pointer",
               border: "none",
-              backgroundColor: activeTab === "maintenance" ? "#D4FF00" : "transparent",
-              color: activeTab === "maintenance" ? "#000000" : "#8A96A3",
+              backgroundColor: activeTab === "users" ? "#edb449" : "transparent",
+              color: activeTab === "users" ? "#000000" : "#9b9587",
             }}
           >
-            🛠️ Repairs ({maintenanceTickets.length})
+            👥 Users ({usersFeed?.synced_total ?? 0})
+          </button>
+          <button
+            onClick={() => setActiveTab("intel")}
+            style={{
+              padding: "7px 12px",
+              borderRadius: "9px",
+              fontSize: "11px",
+              fontWeight: 600,
+              cursor: "pointer",
+              border: "none",
+              backgroundColor: activeTab === "intel" ? "#edb449" : "transparent",
+              color: activeTab === "intel" ? "#000000" : "#9b9587",
+            }}
+          >
+            🧠 Ops Intel
           </button>
         </div>
 
@@ -586,15 +658,15 @@ export default function App() {
               borderRadius: "10px",
               backgroundColor:
                 activeDiscrepancies.length > 0
-                  ? "rgba(245, 158, 11, 0.2)"
-                  : "rgba(255,255,255,0.05)",
+                  ? "rgba(218, 112, 44, 0.2)"
+                  : "rgba(206, 205, 195,0.05)",
               border:
                 activeDiscrepancies.length > 0
-                  ? "1px solid #F59E0B"
-                  : "1px solid rgba(255,255,255,0.1)",
-              color: activeDiscrepancies.length > 0 ? "#F59E0B" : "#8A96A3",
+                  ? "1px solid #da702c"
+                  : "1px solid rgba(206, 205, 195,0.1)",
+              color: activeDiscrepancies.length > 0 ? "#da702c" : "#9b9587",
               fontSize: "11px",
-              fontWeight: "bold",
+              fontWeight: 600,
               cursor: "pointer",
               display: "flex",
               alignItems: "center",
@@ -612,12 +684,12 @@ export default function App() {
             style={{
               padding: "7px 14px",
               borderRadius: "10px",
-              backgroundColor: "rgba(212,255,0,0.15)",
-              border: "1px solid #D4FF00",
-              color: "#D4FF00",
+              backgroundColor: "rgba(237, 180, 73,0.15)",
+              border: "1px solid #edb449",
+              color: "#edb449",
               cursor: "pointer",
               fontSize: "11px",
-              fontWeight: "bold",
+              fontWeight: 600,
             }}
           >
             🚀 Dispatch Optimizer (30 Lifts)
@@ -628,15 +700,31 @@ export default function App() {
             style={{
               padding: "7px 12px",
               borderRadius: "10px",
-              backgroundColor: "#181D24",
-              border: "1px solid rgba(255,255,255,0.1)",
+              backgroundColor: "#282726",
+              border: "1px solid rgba(206, 205, 195,0.1)",
               color: "#FFFFFF",
               cursor: "pointer",
               fontSize: "11px",
-              fontWeight: "bold",
+              fontWeight: 600,
             }}
           >
             🔄 Refresh
+          </button>
+          <button
+            onClick={() => setRailOpen((o) => !o)}
+            title="Toggle telemetry panel"
+            style={{
+              padding: "7px 12px",
+              borderRadius: "10px",
+              backgroundColor: railOpen ? "rgba(237, 180, 73,0.12)" : "#282726",
+              border: railOpen ? "1px solid #edb449" : "1px solid rgba(206, 205, 195,0.1)",
+              color: railOpen ? "#edb449" : "#FFFFFF",
+              cursor: "pointer",
+              fontSize: "11px",
+              fontWeight: 600,
+            }}
+          >
+            📊 Panel
           </button>
         </div>
       </header>
@@ -645,384 +733,123 @@ export default function App() {
       <section
         style={{
           flexShrink: 0,
-          backgroundColor: "#0E1114",
-          borderBottom: "1px solid rgba(255,255,255,0.06)",
-          padding: "10px 24px",
+          backgroundColor: "var(--jo-bg)",
+          borderBottom: "1px solid var(--jo-border)",
+          padding: "10px 20px",
           display: "grid",
           gridTemplateColumns: "repeat(8, 1fr)",
-          gap: "12px",
+          gap: "10px",
         }}
       >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "6px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#12161A",
-            border: "1px solid rgba(255,255,255,0.04)",
-          }}
-        >
-          <div>
-            <span
-              style={{
-                fontSize: "9px",
-                fontWeight: "bold",
-                color: "#8A96A3",
-                textTransform: "uppercase",
-              }}
-            >
-              Rentable Units
-            </span>
-            <div style={{ fontSize: "17px", fontWeight: "900", color: "#FFFFFF" }}>
-              {rentableSummary?.rentable ?? totalRentable} Units
-            </div>
-            {rentableSummary && rentableSummary.not_confirmed > 0 && (
-              <button
-                onClick={() => setShowUnconfirmedDrawer(true)}
+        {[
+          {
+            label: "Rentable Units",
+            value: (rentableSummary?.rentable ?? totalRentable) + " Units",
+            sub: rentableSummary?.not_confirmed > 0 ? rentableSummary.not_confirmed + " not confirmed →" : null,
+            subColor: "var(--jo-warning)",
+            onClick: rentableSummary?.not_confirmed > 0 ? () => setShowUnconfirmedDrawer(true) : null,
+            badge: "Rentable",
+            badgeColor: "var(--jo-success-bright)",
+          },
+          {
+            label: "Hardware Docks",
+            value: totalOccupied + " / " + totalDocks,
+            sub: Math.round((totalOccupied / (totalDocks || 1)) * 100) + "% occupied",
+            onClick: null,
+            badge: null,
+          },
+          {
+            label: "Dead Batteries <20%",
+            value: lowBattCount + " Units",
+            sub: "overview & locations →",
+            subColor: "var(--jo-warning)",
+            onClick: () => setShowLowBatteryDrawer(true),
+            badge: "Collect",
+            badgeColor: "var(--jo-danger-bright)",
+          },
+          {
+            label: "Collects",
+            value: collectVehicles.length + " Units",
+            sub: "stolen / lost triage →",
+            subColor: "var(--jo-warning)",
+            onClick: () => setShowCollectsDrawer(true),
+            badge: "Retrieve",
+            badgeColor: "var(--jo-danger-bright)",
+          },
+          {
+            label: "Flagged by Support",
+            value: (flagQueue?.summary?.total ?? flaggedVehicles.length) + " Units",
+            sub: (flagQueue?.summary?.collect ?? 0) + " collect · " + (flagQueue?.summary?.inspect ?? 0) + " inspect · " + (flagQueue?.summary?.admin_dock ?? 0) + " dock →",
+            subColor: "var(--jo-warning)",
+            onClick: () => setShowFlagDrawer(true),
+            badge: flagQueue?.summary?.fresh ? flagQueue.summary.fresh + " new" : "Queue",
+            badgeColor: flagQueue?.summary?.fresh ? "var(--jo-magenta)" : null,
+          },
+          {
+            label: "6H Trip Report",
+            value: (tripWatch?.report?.needs_recovery ?? "—") + " Recover",
+            sub: (tripWatch?.report?.total_trips ?? "—") + " trips over 6h →",
+            subColor: "var(--jo-info-bright)",
+            onClick: () => setShowTripWatchDrawer(true),
+            badge: "Watch",
+            badgeColor: "var(--jo-info-bright)",
+          },
+          {
+            label: "Mechanic Pins",
+            value: pinnedCount + " Units",
+            sub: functionalCount + " functional",
+            onClick: null,
+            badge: "Shielded",
+            badgeColor: "var(--jo-success-bright)",
+          },
+          {
+            label: "Data Integrity",
+            value: auditSummary?.has_run ? auditSummary.match_pct + "%" : "—",
+            sub: auditSummary?.has_run ? auditSummary.drift + " drift · " + auditSummary.stale + " stale →" : "run audit →",
+            subColor: "var(--jo-warning)",
+            onClick: () => setShowAuditDrawer(true),
+            badge: "Verified",
+            badgeColor: "var(--jo-success-bright)",
+          },
+        ].map((t) => (
+          <button
+            key={t.label}
+            onClick={t.onClick || undefined}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "3px",
+              alignItems: "flex-start",
+              textAlign: "left",
+              padding: "9px 12px",
+              borderRadius: "10px",
+              background: "var(--jo-surface)",
+              border: "1px solid var(--jo-border)",
+              cursor: t.onClick ? "pointer" : "default",
+              font: "inherit",
+              color: "inherit",
+              minWidth: 0,
+            }}
+          >
+            <span className="jo-label">{t.label}</span>
+            <span className="jo-value" style={{ fontSize: "16px" }}>{t.value}</span>
+            {t.sub && (
+              <span style={{ fontSize: "9px", color: t.subColor || "var(--jo-faint)" }}>{t.sub}</span>
+            )}
+            {t.badge && (
+              <span
+                className="jo-badge"
                 style={{
                   marginTop: "2px",
-                  padding: 0,
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  fontSize: "9px",
-                  color: "#F59E0B",
-                  fontWeight: "bold",
-                  textDecoration: "underline",
-                  textAlign: "left",
+                  color: t.badgeColor || "var(--jo-muted)",
+                  background: "var(--jo-surface-2)",
                 }}
               >
-                {rentableSummary.not_confirmed} not confirmed at an occupied dock →
-              </button>
+                {t.badge}
+              </span>
             )}
-          </div>
-          <span
-            style={{
-              padding: "2px 7px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              borderRadius: "999px",
-              backgroundColor: "rgba(0,255,102,0.1)",
-              color: "#00FF66",
-            }}
-          >
-            Rentable
-          </span>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "6px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#12161A",
-            border: "1px solid rgba(255,255,255,0.04)",
-          }}
-        >
-          <div>
-            <span
-              style={{
-                fontSize: "9px",
-                fontWeight: "bold",
-                color: "#8A96A3",
-                textTransform: "uppercase",
-              }}
-            >
-              Hardware Docks
-            </span>
-            <div style={{ fontSize: "17px", fontWeight: "900", color: "#FFFFFF" }}>
-              {totalOccupied} / {totalDocks}
-            </div>
-          </div>
-          <span
-            style={{
-              padding: "2px 7px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              borderRadius: "999px",
-              backgroundColor: "rgba(212,255,0,0.1)",
-              color: "#D4FF00",
-            }}
-          >
-            {Math.round((totalOccupied / (totalDocks || 1)) * 100)}%
-          </span>
-        </div>
-
-        <button
-          onClick={() => setShowLowBatteryDrawer(true)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "6px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#12161A",
-            border: "1px solid rgba(239,71,111,0.1)",
-            cursor: "pointer",
-            textAlign: "left",
-          }}
-        >
-          <div>
-            <span
-              style={{
-                fontSize: "9px",
-                fontWeight: "bold",
-                color: "#8A96A3",
-                textTransform: "uppercase",
-              }}
-            >
-              Dead Batteries (&lt;20%)
-            </span>
-            <div style={{ fontSize: "17px", fontWeight: "900", color: "#EF476F" }}>
-              {lowBattCount} Units
-            </div>
-            <div style={{ fontSize: "9px", color: "#F59E0B", fontWeight: "bold", marginTop: "2px" }}>
-              overview &amp; locations →
-            </div>
-          </div>
-          <span
-            style={{
-              padding: "2px 7px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              borderRadius: "999px",
-              backgroundColor: "rgba(239,71,111,0.15)",
-              color: "#EF476F",
-            }}
-          >
-            Collect
-          </span>
-        </button>
-
-        <button
-          onClick={() => setShowCollectsDrawer(true)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "6px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#12161A",
-            border: "1px solid rgba(239,71,111,0.25)",
-            cursor: "pointer",
-            textAlign: "left",
-          }}
-        >
-          <div>
-            <span
-              style={{
-                fontSize: "9px",
-                fontWeight: "bold",
-                color: "#8A96A3",
-                textTransform: "uppercase",
-              }}
-            >
-              Collects
-            </span>
-            <div style={{ fontSize: "17px", fontWeight: "900", color: "#EF476F" }}>
-              {collectVehicles.length} Units
-            </div>
-            <div style={{ fontSize: "9px", color: "#F59E0B", fontWeight: "bold", marginTop: "2px" }}>
-              flagged stolen/lost · triage →
-            </div>
-          </div>
-          <span
-            style={{
-              padding: "2px 7px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              borderRadius: "999px",
-              backgroundColor: "rgba(239,71,111,0.15)",
-              color: "#EF476F",
-            }}
-          >
-            Retrieve
-          </span>
-        </button>
-
-        <button
-          onClick={() => setShowFlagDrawer(true)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "6px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#12161A",
-            border: "1px solid rgba(245,158,11,0.25)",
-            cursor: "pointer",
-            textAlign: "left",
-          }}
-        >
-          <div>
-            <span
-              style={{
-                fontSize: "9px",
-                fontWeight: "bold",
-                color: "#8A96A3",
-                textTransform: "uppercase",
-              }}
-            >
-              Flagged by Support
-            </span>
-            <div style={{ fontSize: "17px", fontWeight: "900", color: "#F59E0B" }}>
-              {flagQueue?.summary?.total ?? flaggedVehicles.length} Units
-            </div>
-            <div style={{ fontSize: "9px", color: "#F59E0B", fontWeight: "bold", marginTop: "2px" }}>
-              collect · inspect · admin dock →
-            </div>
-          </div>
-          <span
-            style={{
-              padding: "2px 7px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              borderRadius: "999px",
-              backgroundColor: "rgba(245,158,11,0.15)",
-              color: "#F59E0B",
-            }}
-          >
-            {flagQueue?.summary?.fresh ? `${flagQueue.summary.fresh} new` : "Queue"}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setShowTripWatchDrawer(true)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "6px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#12161A",
-            border: "1px solid rgba(56,189,248,0.25)",
-            cursor: "pointer",
-            textAlign: "left",
-          }}
-        >
-          <div>
-            <span
-              style={{
-                fontSize: "9px",
-                fontWeight: "bold",
-                color: "#8A96A3",
-                textTransform: "uppercase",
-              }}
-            >
-              6H Trip Report
-            </span>
-            <div style={{ fontSize: "17px", fontWeight: "900", color: "#38BDF8" }}>
-              {tripWatch?.report?.needs_recovery ?? "—"} Recover
-            </div>
-            <div style={{ fontSize: "9px", color: "#38BDF8", fontWeight: "bold", marginTop: "2px" }}>
-              {tripWatch?.report?.total_trips ?? "—"} trips over 6h →
-            </div>
-          </div>
-          <span
-            style={{
-              padding: "2px 7px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              borderRadius: "999px",
-              backgroundColor: "rgba(56,189,248,0.15)",
-              color: "#38BDF8",
-            }}
-          >
-            Watch
-          </span>
-        </button>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "6px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#12161A",
-            border: "1px solid rgba(255,255,255,0.04)",
-          }}
-        >
-          <div>
-            <span
-              style={{
-                fontSize: "9px",
-                fontWeight: "bold",
-                color: "#8A96A3",
-                textTransform: "uppercase",
-              }}
-            >
-              Mechanic Pins
-            </span>
-            <div style={{ fontSize: "17px", fontWeight: "900", color: "#38BDF8" }}>
-              {pinnedCount} Units
-            </div>
-          </div>
-          <span
-            style={{
-              padding: "2px 7px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              borderRadius: "999px",
-              backgroundColor: "rgba(56,189,248,0.1)",
-              color: "#38BDF8",
-            }}
-          >
-            Shielded
-          </span>
-        </div>
-
-        <button
-          onClick={() => setShowAuditDrawer(true)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "6px 14px",
-            borderRadius: "10px",
-            backgroundColor: "#12161A",
-            border: "1px solid rgba(0,255,102,0.15)",
-            cursor: "pointer",
-            textAlign: "left",
-          }}
-        >
-          <div>
-            <span
-              style={{
-                fontSize: "9px",
-                fontWeight: "bold",
-                color: "#8A96A3",
-                textTransform: "uppercase",
-              }}
-            >
-              Data Integrity
-            </span>
-            <div style={{ fontSize: "17px", fontWeight: "900", color: "#00FF66" }}>
-              {auditSummary?.has_run ? `${auditSummary.match_pct}%` : "—"}
-            </div>
-            {auditSummary?.has_run && (
-              <div style={{ fontSize: "9px", color: "#F59E0B", fontWeight: "bold", marginTop: "2px" }}>
-                {auditSummary.drift} drift · {auditSummary.stale} stale →
-              </div>
-            )}
-          </div>
-          <span
-            style={{
-              padding: "2px 7px",
-              fontSize: "9px",
-              fontWeight: "bold",
-              borderRadius: "999px",
-              backgroundColor: "rgba(0,255,102,0.15)",
-              color: "#00FF66",
-            }}
-          >
-            Verified
-          </span>
-        </button>
+          </button>
+        ))}
       </section>
 
       {/* MAIN WORKSPACE */}
@@ -1030,11 +857,20 @@ export default function App() {
         style={{
           flex: 1,
           display: "flex",
-          flexDirection: "column",
           overflow: "hidden",
           position: "relative",
         }}
       >
+        <div
+          style={{
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+            position: "relative",
+            minWidth: 0,
+          }}
+        >
         {activeTab === "map" && (
           <div style={{ width: "100%", height: "100%", position: "relative" }}>
             <LiveFleetMap
@@ -1068,23 +904,23 @@ export default function App() {
                 justifyContent: "space-between",
                 alignItems: "center",
                 gap: "12px",
-                backgroundColor: "#12161A",
+                backgroundColor: "#1c1b1a",
                 padding: "10px 16px",
-                borderRadius: "14px",
-                border: "1px solid rgba(255,255,255,0.06)",
+                borderRadius: "10px",
+                border: "1px solid rgba(206, 205, 195,0.06)",
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <span style={{ fontSize: "10px", color: "#8A96A3", fontWeight: "bold", textTransform: "uppercase" }}>
+                <span style={{ fontSize: "10px", color: "#9b9587", fontWeight: 600, textTransform: "uppercase" }}>
                   City
                 </span>
                 <select
                   value={branchFilter}
                   onChange={(e) => setBranchFilter(Number(e.target.value))}
                   style={{
-                    backgroundColor: "#181D24",
+                    backgroundColor: "#282726",
                     color: "#FFFFFF",
-                    border: "1px solid rgba(255,255,255,0.1)",
+                    border: "1px solid rgba(206, 205, 195,0.1)",
                     borderRadius: "8px",
                     padding: "6px 10px",
                     fontSize: "12px",
@@ -1100,7 +936,7 @@ export default function App() {
                   <option value={0}>All cities</option>
                 </select>
               </div>
-              <span style={{ fontSize: "11px", color: "#8A96A3" }}>
+              <span style={{ fontSize: "11px", color: "#9b9587" }}>
                 {stations.length} stations · {totalOccupied}/{totalDocks} docks occupied
               </span>
             </div>
@@ -1129,11 +965,11 @@ export default function App() {
                     onClick={() => setSelectedStation(s)}
                     style={{
                       cursor: "pointer",
-                      borderRadius: "18px",
+                      borderRadius: "12px",
                       background:
-                        "linear-gradient(180deg, #181D24 0%, #12161A 100%)",
+                        "linear-gradient(180deg, #282726 0%, #1c1b1a 100%)",
                       padding: "18px",
-                      border: "1px solid rgba(255,255,255,0.06)",
+                      border: "1px solid rgba(206, 205, 195,0.06)",
                       boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
                     }}
                   >
@@ -1148,8 +984,8 @@ export default function App() {
                         <span
                           style={{
                             fontSize: "10px",
-                            fontWeight: "bold",
-                            color: "#8A96A3",
+                            fontWeight: 600,
+                            color: "#9b9587",
                           }}
                         >
                           ID: #{s.station_id || s.id}
@@ -1157,7 +993,7 @@ export default function App() {
                         <h3
                           style={{
                             fontSize: "14px",
-                            fontWeight: "bold",
+                            fontWeight: 600,
                             color: "#FFFFFF",
                             margin: "2px 0 0 0",
                           }}
@@ -1171,7 +1007,7 @@ export default function App() {
                             style={{
                               padding: "2px 8px",
                               fontSize: "9px",
-                              fontWeight: "bold",
+                              fontWeight: 600,
                               borderRadius: "999px",
                               backgroundColor: "rgba(157,78,221,0.15)",
                               color: "#C084FC",
@@ -1184,10 +1020,10 @@ export default function App() {
                           style={{
                             padding: "2px 8px",
                             fontSize: "9px",
-                            fontWeight: "bold",
+                            fontWeight: 600,
                             borderRadius: "999px",
-                            backgroundColor: "rgba(0,229,255,0.1)",
-                            color: "#00E5FF",
+                            backgroundColor: "rgba(58, 169, 159,0.1)",
+                            color: "#3aa99f",
                           }}
                         >
                           Hardware Live
@@ -1207,7 +1043,7 @@ export default function App() {
                         <span
                           style={{
                             fontSize: "11px",
-                            color: "#8A96A3",
+                            color: "#9b9587",
                             display: "block",
                           }}
                         >
@@ -1216,7 +1052,7 @@ export default function App() {
                         <span
                           style={{
                             fontSize: "28px",
-                            fontWeight: "900",
+                            fontWeight: 700,
                             color: "#FFFFFF",
                           }}
                         >
@@ -1225,7 +1061,7 @@ export default function App() {
                         <span
                           style={{
                             fontSize: "11px",
-                            color: "#8A96A3",
+                            color: "#9b9587",
                             marginLeft: "4px",
                           }}
                         >
@@ -1253,7 +1089,7 @@ export default function App() {
                         >
                           <path
                             strokeWidth="3.5"
-                            stroke="#20262E"
+                            stroke="#343331"
                             fill="none"
                             d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                           />
@@ -1261,7 +1097,7 @@ export default function App() {
                             strokeDasharray={`${occPct}, 100`}
                             strokeWidth="3.5"
                             strokeLinecap="round"
-                            stroke="#D4FF00"
+                            stroke="#edb449"
                             fill="none"
                             d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                           />
@@ -1270,7 +1106,7 @@ export default function App() {
                           style={{
                             position: "absolute",
                             fontSize: "10px",
-                            fontWeight: "900",
+                            fontWeight: 700,
                             color: "#FFFFFF",
                           }}
                         >
@@ -1282,15 +1118,15 @@ export default function App() {
                     <div
                       style={{
                         paddingTop: "10px",
-                        borderTop: "1px solid rgba(255,255,255,0.06)",
+                        borderTop: "1px solid rgba(206, 205, 195,0.06)",
                         display: "flex",
                         justifyContent: "space-between",
                         fontSize: "11px",
-                        color: "#8A96A3",
+                        color: "#9b9587",
                       }}
                     >
                       <span>Occupied: {occPorts} Docks</span>
-                      <span style={{ color: "#D4FF00", fontWeight: "bold" }}>
+                      <span style={{ color: "#edb449", fontWeight: 600 }}>
                         View Ports ({s?.ports?.length || s?.total_docks || 0}) →
                       </span>
                     </div>
@@ -1320,10 +1156,10 @@ export default function App() {
                 justifyContent: "space-between",
                 alignItems: "center",
                 gap: "12px",
-                backgroundColor: "#12161A",
+                backgroundColor: "#1c1b1a",
                 padding: "12px 18px",
-                borderRadius: "16px",
-                border: "1px solid rgba(255,255,255,0.06)",
+                borderRadius: "12px",
+                border: "1px solid rgba(206, 205, 195,0.06)",
               }}
             >
               <input
@@ -1333,8 +1169,8 @@ export default function App() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 style={{
                   width: "300px",
-                  backgroundColor: "#181D24",
-                  border: "1px solid rgba(255,255,255,0.1)",
+                  backgroundColor: "#282726",
+                  border: "1px solid rgba(206, 205, 195,0.1)",
                   borderRadius: "10px",
                   padding: "8px 12px",
                   color: "#FFFFFF",
@@ -1359,17 +1195,17 @@ export default function App() {
                       padding: "5px 12px",
                       borderRadius: "999px",
                       fontSize: "11px",
-                      fontWeight: "bold",
+                      fontWeight: 600,
                       cursor: "pointer",
                       border:
                         statusFilter === chip.id
-                          ? "1px solid #D4FF00"
-                          : "1px solid rgba(255,255,255,0.08)",
+                          ? "1px solid #edb449"
+                          : "1px solid rgba(206, 205, 195,0.08)",
                       backgroundColor:
                         statusFilter === chip.id
-                          ? "rgba(212,255,0,0.1)"
-                          : "#181D24",
-                      color: statusFilter === chip.id ? "#D4FF00" : "#8A96A3",
+                          ? "rgba(237, 180, 73,0.1)"
+                          : "#282726",
+                      color: statusFilter === chip.id ? "#edb449" : "#9b9587",
                     }}
                   >
                     {chip.label}
@@ -1381,9 +1217,9 @@ export default function App() {
             <div
               style={{
                 flex: 1,
-                backgroundColor: "#12161A",
-                borderRadius: "18px",
-                border: "1px solid rgba(255,255,255,0.06)",
+                backgroundColor: "#1c1b1a",
+                borderRadius: "12px",
+                border: "1px solid rgba(206, 205, 195,0.06)",
                 overflow: "hidden",
                 display: "flex",
                 flexDirection: "column",
@@ -1400,8 +1236,8 @@ export default function App() {
                 >
                   <thead
                     style={{
-                      backgroundColor: "#181D24",
-                      color: "#8A96A3",
+                      backgroundColor: "#282726",
+                      color: "#9b9587",
                       textTransform: "uppercase",
                       fontSize: "10px",
                       letterSpacing: "1px",
@@ -1431,24 +1267,24 @@ export default function App() {
                       const batt = v.battery_pct || 0;
                       const battColor =
                         batt < 20
-                          ? "#EF476F"
+                          ? "#d14d41"
                           : batt < 50
                           ? "#FFD166"
-                          : "#00FF66";
+                          : "#879a39";
 
                       return (
                         <tr
                           key={v.id}
                           onClick={() => setSelectedVehicle(v)}
                           style={{
-                            borderTop: "1px solid rgba(255,255,255,0.04)",
+                            borderTop: "1px solid rgba(206, 205, 195,0.04)",
                             cursor: "pointer",
                           }}
                         >
                           <td
                             style={{
                               padding: "12px 16px",
-                              fontWeight: "bold",
+                              fontWeight: 600,
                               color: "#FFFFFF",
                             }}
                           >
@@ -1466,7 +1302,7 @@ export default function App() {
                             <span
                               style={{
                                 fontSize: "10px",
-                                color: "#64748B",
+                                color: "#6f6e69",
                                 marginLeft: "6px",
                               }}
                             >
@@ -1487,15 +1323,15 @@ export default function App() {
                                   padding: "2px 8px",
                                   borderRadius: "6px",
                                   fontSize: "10px",
-                                  fontWeight: "bold",
+                                  fontWeight: 600,
                                   backgroundColor:
                                     v.service_state_code === "FUNCTIONAL"
-                                      ? "rgba(0,255,102,0.15)"
-                                      : "rgba(239,71,111,0.15)",
+                                      ? "rgba(135, 154, 57,0.15)"
+                                      : "rgba(209, 77, 65,0.15)",
                                   color:
                                     v.service_state_code === "FUNCTIONAL"
-                                      ? "#00FF66"
-                                      : "#EF476F",
+                                      ? "#879a39"
+                                      : "#d14d41",
                                 }}
                               >
                                 {v.service_state_code}
@@ -1506,10 +1342,10 @@ export default function App() {
                                     padding: "2px 6px",
                                     borderRadius: "4px",
                                     fontSize: "9px",
-                                    fontWeight: "bold",
-                                    backgroundColor: "rgba(56,189,248,0.2)",
-                                    color: "#38BDF8",
-                                    border: "1px solid #38BDF8",
+                                    fontWeight: 600,
+                                    backgroundColor: "rgba(67, 133, 190,0.2)",
+                                    color: "#4385be",
+                                    border: "1px solid #4385be",
                                   }}
                                 >
                                   🛡️ Pinned Local
@@ -1521,7 +1357,7 @@ export default function App() {
                           <td
                             style={{
                               padding: "12px 16px",
-                              color: "#8A96A3",
+                              color: "#9b9587",
                               fontSize: "11px",
                             }}
                           >
@@ -1535,13 +1371,13 @@ export default function App() {
                                 padding: "2px 7px",
                                 borderRadius: "6px",
                                 fontSize: "10px",
-                                fontWeight: "bold",
+                                fontWeight: 600,
                                 backgroundColor:
                                   v.is_available === true
-                                    ? "rgba(0,255,102,0.15)"
-                                    : "rgba(239,71,111,0.15)",
+                                    ? "rgba(135, 154, 57,0.15)"
+                                    : "rgba(209, 77, 65,0.15)",
                                 color:
-                                  v.is_available === true ? "#00FF66" : "#EF476F",
+                                  v.is_available === true ? "#879a39" : "#d14d41",
                               }}
                             >
                               {v.is_available === true ? "● Available" : "● Unavailable"}
@@ -1551,7 +1387,7 @@ export default function App() {
                           <td
                             style={{
                               padding: "12px 16px",
-                              color: "#8A96A3",
+                              color: "#9b9587",
                             }}
                           >
                             {v.dock_status}
@@ -1570,8 +1406,8 @@ export default function App() {
                                   width: "45px",
                                   height: "6px",
                                   borderRadius: "999px",
-                                  backgroundColor: "#181D24",
-                                  border: "1px solid rgba(255,255,255,0.08)",
+                                  backgroundColor: "#282726",
+                                  border: "1px solid rgba(206, 205, 195,0.08)",
                                   overflow: "hidden",
                                 }}
                               >
@@ -1585,7 +1421,7 @@ export default function App() {
                               </div>
                               <span
                                 style={{
-                                  fontWeight: "bold",
+                                  fontWeight: 600,
                                   color: battColor,
                                 }}
                               >
@@ -1613,8 +1449,8 @@ export default function App() {
                               style={{
                                 padding: "3px 6px",
                                 borderRadius: "6px",
-                                backgroundColor: "#181D24",
-                                border: "1px solid rgba(255,255,255,0.1)",
+                                backgroundColor: "#282726",
+                                border: "1px solid rgba(206, 205, 195,0.1)",
                                 color: "#FFFFFF",
                                 fontSize: "10px",
                                 outline: "none",
@@ -1637,6 +1473,168 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === "intel" && (
+          <OpsIntel
+            onSelectBike={(bikeId) => {
+              const v = vehicles.find((x) => x.id === bikeId);
+              if (v) setSelectedVehicle(v);
+            }}
+          />
+        )}
+
+        {activeTab === "rentals" && (
+          <div
+            style={{
+              flex: 1,
+              overflowY: "auto",
+              display: "flex",
+              flexDirection: "column",
+              gap: "10px",
+              padding: "18px 24px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+              <h2
+                style={{
+                  fontSize: "16px",
+                  fontWeight: 600,
+                  margin: 0,
+                  color: "#4385be",
+                }}
+              >
+                🔄 Active Rentals ({rentalsFeed?.active_count ?? 0} live)
+              </h2>
+              <select
+                value={rentalStatusFilter}
+                onChange={(e) => setRentalStatusFilter(e.target.value)}
+                style={{
+                  backgroundColor: "#282726",
+                  color: "#cecdc3",
+                  border: "1px solid rgba(206, 205, 195,0.1)",
+                  borderRadius: "8px",
+                  padding: "5px 8px",
+                  fontSize: "11px",
+                  outline: "none",
+                  cursor: "pointer",
+                }}
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="completed">Completed</option>
+              </select>
+              <span style={{ fontSize: "11px", color: "#9b9587" }}>
+                latest {visibleRentalItems.length} rentals · live (SSE + 20s poll)
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "84px 84px 1.1fr 1.5fr 1fr 1fr 80px",
+                gap: "8px",
+                padding: "0 12px",
+                fontSize: "9px",
+                color: "#6f6e69",
+                fontWeight: 600,
+                textTransform: "uppercase",
+              }}
+            >
+              <span>ID</span>
+              <span>Status</span>
+              <span>Vehicle</span>
+              <span>Customer</span>
+              <span>Started</span>
+              <span>Ended</span>
+              <span>Duration</span>
+            </div>
+
+            {visibleRentalItems.length === 0 ? (
+              <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
+                No rentals in this view.
+              </div>
+            ) : (
+              visibleRentalItems.map((r) => {
+                const isActive = r.status === "ACTIVE";
+                return (
+                  <div
+                    key={r.id}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "84px 84px 1.1fr 1.5fr 1fr 1fr 80px",
+                      gap: "8px",
+                      alignItems: "center",
+                      backgroundColor: "#1c1b1a",
+                      padding: "10px 12px",
+                      borderRadius: "12px",
+                      border: isActive
+                        ? "1px solid rgba(135, 154, 57,0.2)"
+                        : "1px solid rgba(206, 205, 195,0.06)",
+                    }}
+                  >
+                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "11px", color: "#9b9587" }}>
+                      #{r.id}
+                    </span>
+                    <span
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: "999px",
+                        fontSize: "9px",
+                        fontWeight: 600,
+                        justifySelf: "start",
+                        backgroundColor: isActive
+                          ? "rgba(135, 154, 57,0.12)"
+                          : "rgba(206, 205, 195,0.06)",
+                        color: isActive ? "#879a39" : "#9b9587",
+                      }}
+                    >
+                      {isActive ? "Active" : (r.status || "—").charAt(0) + (r.status || "—").slice(1).toLowerCase()}
+                    </span>
+                    <span
+                      onClick={() => {
+                        const v = vehicles.find((x) => x.id === r.bike_id);
+                        if (v) setSelectedVehicle(v);
+                      }}
+                      style={{
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        color: "#FFFFFF",
+                        cursor: r.bike_name ? "pointer" : "default",
+                      }}
+                    >
+                      {r.bike_name || "—"}{" "}
+                      <span style={{ color: "#6f6e69", fontWeight: 600, fontSize: "10px" }}>
+                        #{r.bike_id}
+                      </span>
+                    </span>
+                    <span style={{ fontSize: "11px", color: "#cecdc3" }}>
+                      {r.customer_name || "—"}{" "}
+                      <span style={{ color: "#6f6e69", fontSize: "10px" }}>#{r.customer_id}</span>
+                      {r.customer_email && (
+                        <div style={{ fontSize: "9px", color: "#6f6e69" }}>{r.customer_email}</div>
+                      )}
+                    </span>
+                    <span style={{ fontSize: "10px", color: "#9b9587" }}>
+                      {formatWhen(r.started_at)}
+                    </span>
+                    <span style={{ fontSize: "10px", color: "#9b9587" }}>
+                      {r.ended_at ? formatWhen(r.ended_at) : "—"}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        color: isActive ? "#879a39" : "#cecdc3",
+                      }}
+                    >
+                      {fmtDur(r.duration_minutes_live)}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
         {activeTab === "misplaced" && (
           <div
             style={{
@@ -1648,16 +1646,32 @@ export default function App() {
               padding: "18px 24px",
             }}
           >
-            <h2
-              style={{
-                fontSize: "16px",
-                fontWeight: "bold",
-                margin: 0,
-                color: "#EF476F",
-              }}
-            >
-              📍 Admin-Docked Bikes ({misplacedBikes.length})
-            </h2>
+            <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+              <h2
+                style={{
+                  fontSize: "16px",
+                  fontWeight: 600,
+                  margin: 0,
+                  color: "#d14d41",
+                }}
+              >
+                📍 Admin-Docked Bikes ({adminDockFilter === "all" ? misplacedBikes.length : misplacedOnlyCount})
+              </h2>
+              <div style={{ display: "flex", gap: "4px", backgroundColor: "#1c1b1a", borderRadius: "10px", padding: "3px" }}>
+                <button
+                  onClick={() => setAdminDockFilter("all")}
+                  style={adminDockFilterBtn(adminDockFilter === "all")}
+                >
+                  All admin docked ({misplacedBikes.length})
+                </button>
+                <button
+                  onClick={() => setAdminDockFilter("misplaced")}
+                  style={adminDockFilterBtn(adminDockFilter === "misplaced")}
+                >
+                  No station ({misplacedOnlyCount})
+                </button>
+              </div>
+            </div>
             <div
               style={{
                 display: "grid",
@@ -1665,14 +1679,14 @@ export default function App() {
                 gap: "16px",
               }}
             >
-              {misplacedBikes.map((m) => (
+              {(adminDockFilter === "all" ? misplacedBikes : misplacedBikes.filter((m) => m.misplaced)).map((m) => (
                 <div
                   key={m.bike_name}
                   style={{
-                    borderRadius: "18px",
-                    backgroundColor: "#12161A",
+                    borderRadius: "12px",
+                    backgroundColor: "#1c1b1a",
                     padding: "18px",
-                    border: "1px solid rgba(239,71,111,0.2)",
+                    border: m.misplaced ? "1px solid rgba(209, 77, 65,0.35)" : "1px solid rgba(206, 205, 195,0.08)",
                     display: "flex",
                     flexDirection: "column",
                     gap: "10px",
@@ -1688,37 +1702,60 @@ export default function App() {
                     <span
                       style={{
                         fontSize: "16px",
-                        fontWeight: "900",
+                        fontWeight: 700,
                         color: "#FFFFFF",
                       }}
                     >
                       {m.bike_name}
                     </span>
-                    <span
-                      style={{
-                        padding: "2px 8px",
-                        fontSize: "9px",
-                        fontWeight: "bold",
-                        borderRadius: "999px",
-                        backgroundColor: "rgba(239,71,111,0.1)",
-                        color: "#EF476F",
-                      }}
-                    >
-                      {m.legacy_dock_status || m.classification}
-                    </span>
+                    <div style={{ display: "flex", gap: "5px" }}>
+                      {m.misplaced && (
+                        <span
+                          style={{
+                            padding: "2px 8px",
+                            fontSize: "9px",
+                            fontWeight: 600,
+                            borderRadius: "999px",
+                            backgroundColor: "rgba(209, 77, 65,0.15)",
+                            color: "#d14d41",
+                          }}
+                        >
+                          No station
+                        </span>
+                      )}
+                      <span
+                        style={{
+                          padding: "2px 8px",
+                          fontSize: "9px",
+                          fontWeight: 600,
+                          borderRadius: "999px",
+                          backgroundColor: "rgba(218, 112, 44,0.1)",
+                          color: "#da702c",
+                        }}
+                      >
+                        {m.legacy_dock_status || m.classification}
+                      </span>
+                    </div>
                   </div>
-                  <div style={{ fontSize: "12px", color: "#8A96A3" }}>
+                  <div style={{ fontSize: "12px", color: "#9b9587" }}>
                     <span>Address: </span>
                     <strong style={{ color: "#FFFFFF" }}>
                       {m.address || "—"}
                     </strong>
                   </div>
-                  <div style={{ display: "flex", gap: "16px", fontSize: "12px", color: "#8A96A3" }}>
+                  <div style={{ display: "flex", gap: "16px", fontSize: "12px", color: "#9b9587", flexWrap: "wrap" }}>
                     <span>
                       Battery:{" "}
-                      <strong style={{ color: (m.battery_pct || 0) < 20 ? "#EF476F" : "#22C55E" }}>
+                      <strong style={{ color: (m.battery_pct || 0) < 20 ? "#d14d41" : "#879a39" }}>
                         {m.battery_pct}%
                       </strong>
+                    </span>
+                    <span>
+                      State:{" "}
+                      <strong style={{ color: "#cecdc3" }}>{m.service_state_code || "—"}</strong>
+                    </span>
+                    <span>
+                      {m.lock_state === "UNLOCKED" ? "🔓 Unlocked" : "🔒 Locked"}
                     </span>
                     <span>
                       {m.is_online === false ? "Offline" : "Online"}
@@ -1726,14 +1763,20 @@ export default function App() {
                         ? ` · ${new Date(m.last_online).toLocaleString()}`
                         : ""}
                     </span>
+                    {m.odometer_km != null && (
+                      <span>
+                        Odometer:{" "}
+                        <strong style={{ color: "#cecdc3" }}>{Math.round(m.odometer_km)} km</strong>
+                      </span>
+                    )}
                   </div>
-                  <div style={{ fontSize: "12px", color: "#8A96A3" }}>
+                  <div style={{ fontSize: "12px", color: "#9b9587" }}>
                     <span>Nearest Station: </span>
                     <strong style={{ color: "#FFFFFF" }}>
-                      {m.nearest_station_name || "Unknown"}
+                      {m.station_id ? `Station #${m.station_id}` : (m.nearest_station_name || "Unknown")}
                     </strong>
                     <span> · </span>
-                    <strong style={{ color: "#D4FF00" }}>
+                    <strong style={{ color: "#edb449" }}>
                       {Math.round(m.distance_to_station_meters || 0)} m
                     </strong>
                   </div>
@@ -1743,268 +1786,210 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === "maintenance" && (
+        {activeTab === "users" && (
           <div
             style={{
               flex: 1,
+              overflowY: "auto",
               display: "flex",
-              gap: "20px",
-              overflow: "hidden",
+              flexDirection: "column",
+              gap: "10px",
               padding: "18px 24px",
             }}
           >
-            <div
-              style={{
-                width: "320px",
-                backgroundColor: "#12161A",
-                padding: "18px",
-                borderRadius: "18px",
-                border: "1px solid rgba(255,255,255,0.06)",
-                display: "flex",
-                flexDirection: "column",
-                gap: "12px",
-                overflowY: "auto",
-              }}
-            >
-              <h3
+            <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+              <h2 style={{ fontSize: "16px", fontWeight: 600, margin: 0, color: "#4385be" }}>
+                👥 Users
+              </h2>
+              <span style={{ fontSize: "11px", color: "#9b9587" }}>
+                {usersFeed
+                  ? usersFeed.total.toLocaleString() + " matching · " + usersFeed.synced_total.toLocaleString() + " synced locally"
+                  : "loading…"}
+              </span>
+              <input
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="🔎 Search name, email, phone or ID"
                 style={{
-                  fontSize: "14px",
-                  fontWeight: "bold",
-                  margin: 0,
-                  color: "#D4FF00",
+                  flex: 1,
+                  minWidth: "220px",
+                  background: "#1c1b1a",
+                  border: "1px solid rgba(206, 205, 195,0.1)",
+                  borderRadius: "10px",
+                  padding: "8px 12px",
+                  color: "#FFFFFF",
+                  fontSize: "12px",
+                  outline: "none",
+                }}
+              />
+              <select
+                value={userStatusFilter}
+                onChange={(e) => setUserStatusFilter(e.target.value)}
+                style={{
+                  backgroundColor: "#282726",
+                  color: "#cecdc3",
+                  border: "1px solid rgba(206, 205, 195,0.1)",
+                  borderRadius: "8px",
+                  padding: "6px 8px",
+                  fontSize: "11px",
+                  outline: "none",
+                  cursor: "pointer",
                 }}
               >
-                🛠️ Log & Pin Mechanical Repair
-              </h3>
-              <form
-                onSubmit={handleSubmitTicket}
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "10px",
-                }}
-              >
-                <div>
-                  <label
-                    style={{
-                      fontSize: "10px",
-                      color: "#8A96A3",
-                      display: "block",
-                    }}
-                  >
-                    Bike Code
-                  </label>
-                  <input
-                    type="text"
-                    value={newTicket.bike_name}
-                    onChange={(e) =>
-                      setNewTicket({ ...newTicket, bike_name: e.target.value })
-                    }
-                    style={{
-                      width: "100%",
-                      padding: "7px",
-                      borderRadius: "8px",
-                      backgroundColor: "#181D24",
-                      border: "1px solid rgba(255,255,255,0.1)",
-                      color: "#FFFFFF",
-                      fontSize: "12px",
-                      boxSizing: "border-box",
-                    }}
-                    required
-                  />
-                </div>
-                <div>
-                  <label
-                    style={{
-                      fontSize: "10px",
-                      color: "#8A96A3",
-                      display: "block",
-                    }}
-                  >
-                    Mechanic Name
-                  </label>
-                  <input
-                    type="text"
-                    value={newTicket.mechanic_name}
-                    onChange={(e) =>
-                      setNewTicket({ ...newTicket, mechanic_name: e.target.value })
-                    }
-                    style={{
-                      width: "100%",
-                      padding: "7px",
-                      borderRadius: "8px",
-                      backgroundColor: "#181D24",
-                      border: "1px solid rgba(255,255,255,0.1)",
-                      color: "#FFFFFF",
-                      fontSize: "12px",
-                      boxSizing: "border-box",
-                    }}
-                    required
-                  />
-                </div>
-                <div>
-                  <label
-                    style={{
-                      fontSize: "10px",
-                      color: "#8A96A3",
-                      display: "block",
-                    }}
-                  >
-                    Fix Type
-                  </label>
-                  <select
-                    value={newTicket.fix_type}
-                    onChange={(e) =>
-                      setNewTicket({ ...newTicket, fix_type: e.target.value })
-                    }
-                    style={{
-                      width: "100%",
-                      padding: "7px",
-                      borderRadius: "8px",
-                      backgroundColor: "#181D24",
-                      border: "1px solid rgba(255,255,255,0.1)",
-                      color: "#FFFFFF",
-                      fontSize: "12px",
-                      boxSizing: "border-box",
-                    }}
-                  >
-                    <option value="CHAIN">Chain Replacement</option>
-                    <option value="BRAKES">Brake Adjustment/Pad</option>
-                    <option value="BATTERY_SWAP">Battery Swapped</option>
-                    <option value="TIRE_FLAT">Tire Puncture Repair</option>
-                    <option value="SOS_CLEARED">SOS Reset & Testing</option>
-                  </select>
-                </div>
-                <div>
-                  <label
-                    style={{
-                      fontSize: "10px",
-                      color: "#8A96A3",
-                      display: "block",
-                    }}
-                  >
-                    Parts Replaced
-                  </label>
-                  <input
-                    type="text"
-                    value={newTicket.parts_replaced}
-                    onChange={(e) =>
-                      setNewTicket({ ...newTicket, parts_replaced: e.target.value })
-                    }
-                    style={{
-                      width: "100%",
-                      padding: "7px",
-                      borderRadius: "8px",
-                      backgroundColor: "#181D24",
-                      border: "1px solid rgba(255,255,255,0.1)",
-                      color: "#FFFFFF",
-                      fontSize: "12px",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  style={{
-                    marginTop: "10px",
-                    padding: "10px",
-                    borderRadius: "10px",
-                    backgroundColor: "#D4FF00",
-                    color: "#000000",
-                    fontWeight: "bold",
-                    fontSize: "12px",
-                    border: "none",
-                    cursor: "pointer",
-                  }}
-                >
-                  Save & Pin Ground Truth
-                </button>
-              </form>
+                <option value="all">All statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="SUSPENDED">Suspended</option>
+              </select>
             </div>
 
             <div
               style={{
-                flex: 1,
-                backgroundColor: "#12161A",
-                borderRadius: "18px",
-                border: "1px solid rgba(255,255,255,0.06)",
-                overflowY: "auto",
-                padding: "18px",
+                display: "grid",
+                gridTemplateColumns: "70px 1fr 1.2fr 110px 110px 160px 80px 110px 110px",
+                gap: "8px",
+                padding: "0 12px",
+                fontSize: "9px",
+                color: "#6f6e69",
+                fontWeight: 600,
+                textTransform: "uppercase",
               }}
             >
-              <h3
-                style={{
-                  fontSize: "14px",
-                  fontWeight: "bold",
-                  margin: "0 0 14px 0",
-                }}
-              >
-                Recent Field Work Orders
-              </h3>
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "10px",
-                }}
-              >
-                {maintenanceTickets.map((t) => (
+              <span>ID</span>
+              <span>Name</span>
+              <span>Email</span>
+              <span>Phone</span>
+              <span>Status</span>
+              <span>Verification</span>
+              <span>Rentals</span>
+              <span>Last rental</span>
+              <span>Registered</span>
+            </div>
+
+            {!usersFeed || usersFeed.items.length === 0 ? (
+              <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
+                No users match this search yet. The directory is still backfilling from legacy.
+              </div>
+            ) : (
+              usersFeed.items.map((u) => {
+                const suspended = (u.account_status || "").toUpperCase() === "SUSPENDED";
+                const docsOk = (u.identity_verification_status || "").toUpperCase() === "SUCCESS";
+                const badge = (ok) => ({
+                  padding: "1px 6px",
+                  borderRadius: "4px",
+                  fontSize: "9px",
+                  fontWeight: 600,
+                  backgroundColor: ok ? "rgba(135, 154, 57,0.12)" : "rgba(206, 205, 195,0.05)",
+                  color: ok ? "#879a39" : "#6f6e69",
+                });
+                return (
                   <div
-                    key={t.id}
+                    key={u.id}
+                    onClick={() => setSelectedUser(u)}
                     style={{
-                      padding: "12px",
-                      borderRadius: "12px",
-                      backgroundColor: "#181D24",
-                      border: "1px solid rgba(255,255,255,0.04)",
-                      display: "flex",
-                      justifyContent: "space-between",
+                      display: "grid",
+                      gridTemplateColumns: "70px 1fr 1.2fr 110px 110px 160px 80px 110px 110px",
+                      gap: "8px",
                       alignItems: "center",
+                      backgroundColor: "#1c1b1a",
+                      padding: "9px 12px",
+                      borderRadius: "12px",
+                      cursor: "pointer",
+                      border: suspended
+                        ? "1px solid rgba(209, 77, 65,0.25)"
+                        : "1px solid rgba(206, 205, 195,0.06)",
                     }}
                   >
-                    <div>
-                      <span
-                        style={{
-                          fontWeight: "bold",
-                          color: "#FFFFFF",
-                        }}
-                      >
-                        Bike #{t.bike_name}
+                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "11px", color: "#9b9587" }}>
+                      #{u.id}
+                    </span>
+                    <span style={{ fontSize: "12px", fontWeight: 700, color: "#FFFFFF" }}>
+                      {u.name || "—"}
+                      {u.partner_name && (
+                        <span style={{ marginLeft: "6px", fontSize: "9px", color: "#C084FC" }}>
+                          {u.partner_name}
+                        </span>
+                      )}
+                    </span>
+                    <span style={{ fontSize: "11px", color: "#cecdc3", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {u.email || "—"}
+                    </span>
+                    <span style={{ fontSize: "11px", color: "#cecdc3" }}>{u.phone || "—"}</span>
+                    <span style={{ fontSize: "11px" }}>
+                      <span style={{ color: suspended ? "#d14d41" : "#879a39", fontWeight: 700 }}>
+                        {suspended ? "● Suspended" : "● Active"}
                       </span>
-                      <span
-                        style={{
-                          fontSize: "11px",
-                          color: "#8A96A3",
-                          display: "block",
-                        }}
-                      >
-                        {t.fix_type} • {t.parts_replaced || "Tuned"}
-                      </span>
-                    </div>
-                    <div style={{ textAlign: "right" }}>
-                      <span
-                        style={{
-                          fontSize: "11px",
-                          color: "#D4FF00",
-                          fontWeight: "bold",
-                        }}
-                      >
-                        Mechanic: {t.mechanic_name}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: "10px",
-                          color: "#8A96A3",
-                          display: "block",
-                        }}
-                      >
-                        {new Date(t.created_at).toLocaleTimeString()}
-                      </span>
-                    </div>
+                      {u.outstanding_debt > 0 && (
+                        <div style={{ fontSize: "9px", color: "#da702c" }}>
+                          debt ${u.outstanding_debt.toFixed(2)}
+                        </div>
+                      )}
+                    </span>
+                    <span style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                      <span style={badge(docsOk)}>Docs</span>
+                      <span style={badge(u.identity_verified)}>ID</span>
+                      <span style={badge(u.phone_verified)}>Phone</span>
+                      <span style={badge(u.email_verified)}>Email</span>
+                    </span>
+                    <span style={{ fontSize: "12px", fontWeight: 700, color: "#cecdc3" }}>
+                      {u.rentals_count || 0}
+                    </span>
+                    <span style={{ fontSize: "10px", color: "#9b9587" }}>
+                      {u.last_rental_at ? formatWhen(u.last_rental_at) : "—"}
+                    </span>
+                    <span style={{ fontSize: "10px", color: "#9b9587" }}>
+                      {u.registered_at ? formatWhen(u.registered_at) : "—"}
+                      {u.last_login && (
+                        <div style={{ fontSize: "9px", color: "#6f6e69" }}>
+                          login {formatWhen(u.last_login)}
+                        </div>
+                      )}
+                    </span>
                   </div>
-                ))}
-              </div>
-            </div>
+                );
+              })
+            )}
+
+            {usersFeed && usersFeed.total > usersFeed.items.length && (
+              <button
+                onClick={() => setUserLimit((n) => n + 50)}
+                style={{
+                  alignSelf: "center",
+                  marginTop: "6px",
+                  padding: "8px 18px",
+                  borderRadius: "10px",
+                  backgroundColor: "#282726",
+                  border: "1px solid rgba(206, 205, 195,0.12)",
+                  color: "#cecdc3",
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Load more ({usersFeed.items.length} of {usersFeed.total.toLocaleString()})
+              </button>
+            )}
           </div>
+        )}
+        </div>
+
+        {railOpen && (
+          <StatusRail
+            vehicles={vehicles}
+            stations={stations}
+            flagQueue={flagQueue}
+            tripWatch={tripWatch}
+            rentableSummary={rentableSummary}
+            auditSummary={auditSummary}
+            rentalsFeed={rentalsFeed}
+            onOpenDrawer={(which) => {
+              if (which === 'alerts') setShowDiscrepancyDrawer(true);
+              else if (which === 'flags') setShowFlagDrawer(true);
+              else if (which === 'collects') setShowCollectsDrawer(true);
+              else if (which === 'battery') setShowLowBatteryDrawer(true);
+              else if (which === 'tripwatch') setShowTripWatchDrawer(true);
+              else if (which === 'audit') setShowAuditDrawer(true);
+            }}
+          />
         )}
       </main>
 
@@ -2107,6 +2092,15 @@ export default function App() {
         }}
       />
 
+      <UserDrawer
+        user={selectedUser}
+        onClose={() => setSelectedUser(null)}
+        onSelectBike={(bikeId) => {
+          const v = vehicles.find((x) => x.id === bikeId);
+          if (v) setSelectedVehicle(v);
+        }}
+      />
+
       <AssetTelemetryDrawer
         selectedBike={selectedVehicle}
         onClose={() => setSelectedVehicle(null)}
@@ -2129,8 +2123,8 @@ export default function App() {
             style={{
               width: "100%",
               maxWidth: "480px",
-              backgroundColor: "#12161A",
-              borderLeft: "1px solid rgba(255,255,255,0.1)",
+              backgroundColor: "#1c1b1a",
+              borderLeft: "1px solid rgba(206, 205, 195,0.1)",
               padding: "24px",
               display: "flex",
               flexDirection: "column",
@@ -2150,7 +2144,7 @@ export default function App() {
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "flex-start",
-                  borderBottom: "1px solid rgba(255,255,255,0.1)",
+                  borderBottom: "1px solid rgba(206, 205, 195,0.1)",
                   paddingBottom: "14px",
                 }}
               >
@@ -2158,8 +2152,8 @@ export default function App() {
                   <span
                     style={{
                       fontSize: "10px",
-                      fontWeight: "bold",
-                      color: "#D4FF00",
+                      fontWeight: 600,
+                      color: "#edb449",
                       textTransform: "uppercase",
                     }}
                   >
@@ -2168,7 +2162,7 @@ export default function App() {
                   <h3
                     style={{
                       fontSize: "17px",
-                      fontWeight: "bold",
+                      fontWeight: 600,
                       color: "#FFFFFF",
                       margin: "3px 0 0 0",
                     }}
@@ -2178,7 +2172,7 @@ export default function App() {
                   <p
                     style={{
                       fontSize: "11px",
-                      color: "#8A96A3",
+                      color: "#9b9587",
                       margin: "3px 0 0 0",
                     }}
                   >
@@ -2188,8 +2182,8 @@ export default function App() {
                 <button
                   onClick={() => setSelectedStation(null)}
                   style={{
-                    background: "#181D24",
-                    border: "1px solid rgba(255,255,255,0.1)",
+                    background: "#282726",
+                    border: "1px solid rgba(206, 205, 195,0.1)",
                     color: "#FFFFFF",
                     borderRadius: "8px",
                     padding: "5px 9px",
@@ -2211,15 +2205,15 @@ export default function App() {
                   style={{
                     padding: "12px",
                     borderRadius: "12px",
-                    backgroundColor: "#181D24",
-                    border: "1px solid rgba(255,255,255,0.05)",
+                    backgroundColor: "#282726",
+                    border: "1px solid rgba(206, 205, 195,0.05)",
                   }}
                 >
                   <span
                     style={{
                       fontSize: "9px",
-                      fontWeight: "bold",
-                      color: "#8A96A3",
+                      fontWeight: 600,
+                      color: "#9b9587",
                       textTransform: "uppercase",
                     }}
                   >
@@ -2228,8 +2222,8 @@ export default function App() {
                   <p
                     style={{
                       fontSize: "20px",
-                      fontWeight: "900",
-                      color: "#00FF66",
+                      fontWeight: 700,
+                      color: "#879a39",
                       margin: "2px 0 0 0",
                     }}
                   >
@@ -2241,7 +2235,7 @@ export default function App() {
                     <span
                       style={{
                         fontSize: "12px",
-                        color: "#8A96A3",
+                        color: "#9b9587",
                         marginLeft: "4px",
                       }}
                     >
@@ -2256,15 +2250,15 @@ export default function App() {
                   style={{
                     padding: "12px",
                     borderRadius: "12px",
-                    backgroundColor: "#181D24",
-                    border: "1px solid rgba(255,255,255,0.05)",
+                    backgroundColor: "#282726",
+                    border: "1px solid rgba(206, 205, 195,0.05)",
                   }}
                 >
                   <span
                     style={{
                       fontSize: "9px",
-                      fontWeight: "bold",
-                      color: "#8A96A3",
+                      fontWeight: 600,
+                      color: "#9b9587",
                       textTransform: "uppercase",
                     }}
                   >
@@ -2273,8 +2267,8 @@ export default function App() {
                   <p
                     style={{
                       fontSize: "20px",
-                      fontWeight: "900",
-                      color: "#D4FF00",
+                      fontWeight: 700,
+                      color: "#edb449",
                       margin: "2px 0 0 0",
                     }}
                   >
@@ -2287,7 +2281,7 @@ export default function App() {
                     <span
                       style={{
                         fontSize: "12px",
-                        color: "#8A96A3",
+                        color: "#9b9587",
                         marginLeft: "4px",
                       }}
                     >
@@ -2300,10 +2294,10 @@ export default function App() {
               <div
                 style={{
                   display: "flex",
-                  backgroundColor: "#181D24",
+                  backgroundColor: "#282726",
                   padding: "3px",
                   borderRadius: "10px",
-                  border: "1px solid rgba(255,255,255,0.06)",
+                  border: "1px solid rgba(206, 205, 195,0.06)",
                   gap: "4px",
                 }}
               >
@@ -2314,12 +2308,12 @@ export default function App() {
                     padding: "6px",
                     borderRadius: "8px",
                     fontSize: "11px",
-                    fontWeight: "bold",
+                    fontWeight: 600,
                     border: "none",
                     cursor: "pointer",
                     backgroundColor:
-                      stationDrawerTab === "ports" ? "#D4FF00" : "transparent",
-                    color: stationDrawerTab === "ports" ? "#000" : "#8A96A3",
+                      stationDrawerTab === "ports" ? "#edb449" : "transparent",
+                    color: stationDrawerTab === "ports" ? "#000" : "#9b9587",
                   }}
                 >
                   ⚡ Ports ({(selectedStation.ports || []).length})
@@ -2331,12 +2325,12 @@ export default function App() {
                     padding: "6px",
                     borderRadius: "8px",
                     fontSize: "11px",
-                    fontWeight: "bold",
+                    fontWeight: 600,
                     border: "none",
                     cursor: "pointer",
                     backgroundColor:
-                      stationDrawerTab === "logs" ? "#D4FF00" : "transparent",
-                    color: stationDrawerTab === "logs" ? "#000" : "#8A96A3",
+                      stationDrawerTab === "logs" ? "#edb449" : "transparent",
+                    color: stationDrawerTab === "logs" ? "#000" : "#9b9587",
                   }}
                 >
                   📜 Activity Stream
@@ -2382,12 +2376,12 @@ export default function App() {
                           alignItems: "center",
                           padding: "10px 14px",
                           borderRadius: "10px",
-                          backgroundColor: "#181D24",
+                          backgroundColor: "#282726",
                           border: isRent
-                            ? "1px solid rgba(0,255,102,0.2)"
+                            ? "1px solid rgba(135, 154, 57,0.2)"
                             : isOcc
-                            ? "1px solid rgba(239,71,111,0.2)"
-                            : "1px solid rgba(255,255,255,0.04)",
+                            ? "1px solid rgba(209, 77, 65,0.2)"
+                            : "1px solid rgba(206, 205, 195,0.04)",
                         }}
                       >
                         <div>
@@ -2400,9 +2394,9 @@ export default function App() {
                           >
                             <span
                               style={{
-                                fontFamily: "monospace",
+                                fontFamily: "var(--jo-font-mono)",
                                 fontSize: "12px",
-                                fontWeight: "bold",
+                                fontWeight: 600,
                                 color: "#FFFFFF",
                               }}
                             >
@@ -2413,11 +2407,11 @@ export default function App() {
                                 padding: "1px 6px",
                                 borderRadius: "4px",
                                 fontSize: "9px",
-                                fontWeight: "bold",
+                                fontWeight: 600,
                                 backgroundColor: isOcc
-                                  ? "rgba(212,255,0,0.15)"
-                                  : "rgba(255,255,255,0.05)",
-                                color: isOcc ? "#D4FF00" : "#8A96A3",
+                                  ? "rgba(237, 180, 73,0.15)"
+                                  : "rgba(206, 205, 195,0.05)",
+                                color: isOcc ? "#edb449" : "#9b9587",
                               }}
                             >
                               {p.state}
@@ -2428,9 +2422,9 @@ export default function App() {
                               style={{
                                 display: "block",
                                 fontSize: "11px",
-                                color: isRent ? "#00FF66" : "#EF476F",
+                                color: isRent ? "#879a39" : "#d14d41",
                                 marginTop: "3px",
-                                fontWeight: "bold",
+                                fontWeight: 600,
                               }}
                             >
                               Bike {p.bike_name} ({bikeBatt}%) •{" "}
@@ -2440,19 +2434,19 @@ export default function App() {
                             </span>
                           )}
                           {isOcc && !p.bike_name && (
-                            <span style={{ display: "block", fontSize: "10px", color: "#64748B", marginTop: "3px" }}>
+                            <span style={{ display: "block", fontSize: "10px", color: "#6f6e69", marginTop: "3px" }}>
                               Occupied — bike unknown to legacy telemetry
                             </span>
                           )}
                           {hasTelemetry && (
-                            <span style={{ display: "block", fontSize: "10px", marginTop: "3px", fontWeight: "bold", color: p.is_charging ? "#00FF66" : "#8A96A3" }}>
+                            <span style={{ display: "block", fontSize: "10px", marginTop: "3px", fontWeight: 600, color: p.is_charging ? "#879a39" : "#9b9587" }}>
                               {p.is_charging ? "⚡ Charging" : "Not charging"}
                               {p.iot_battery_pct != null ? ` · dock iot ${p.iot_battery_pct}%` : ""}
                             </span>
                           )}
                           {p.bike_state && (
-                            <span style={{ display: "block", fontSize: "10px", marginTop: "2px", color: "#8A96A3" }}>
-                              Service State • <strong style={{ color: "#CBD5E1" }}>{p.bike_state}</strong>
+                            <span style={{ display: "block", fontSize: "10px", marginTop: "2px", color: "#9b9587" }}>
+                              Service State • <strong style={{ color: "#cecdc3" }}>{p.bike_state}</strong>
                             </span>
                           )}
                         </div>
@@ -2462,17 +2456,17 @@ export default function App() {
                             padding: "3px 8px",
                             borderRadius: "999px",
                             fontSize: "9px",
-                            fontWeight: "bold",
+                            fontWeight: 600,
                             backgroundColor: isRent
-                              ? "rgba(0,255,102,0.15)"
+                              ? "rgba(135, 154, 57,0.15)"
                               : isOcc
-                              ? "rgba(239,71,111,0.15)"
-                              : "rgba(255,255,255,0.05)",
+                              ? "rgba(209, 77, 65,0.15)"
+                              : "rgba(206, 205, 195,0.05)",
                             color: isRent
-                              ? "#00FF66"
+                              ? "#879a39"
                               : isOcc
-                              ? "#EF476F"
-                              : "#8A96A3",
+                              ? "#d14d41"
+                              : "#9b9587",
                           }}
                         >
                           {isRent
@@ -2500,7 +2494,7 @@ export default function App() {
                       style={{
                         textAlign: "center",
                         padding: "30px",
-                        color: "#8A96A3",
+                        color: "#9b9587",
                         fontSize: "12px",
                       }}
                     >
@@ -2511,7 +2505,7 @@ export default function App() {
                       style={{
                         textAlign: "center",
                         padding: "30px",
-                        color: "#8A96A3",
+                        color: "#9b9587",
                         fontSize: "12px",
                       }}
                     >
@@ -2524,8 +2518,8 @@ export default function App() {
                         style={{
                           padding: "10px 14px",
                           borderRadius: "10px",
-                          backgroundColor: "#181D24",
-                          border: "1px solid rgba(255,255,255,0.05)",
+                          backgroundColor: "#282726",
+                          border: "1px solid rgba(206, 205, 195,0.05)",
                           display: "flex",
                           flexDirection: "column",
                           gap: "4px",
@@ -2541,8 +2535,8 @@ export default function App() {
                           <span
                             style={{
                               fontSize: "11px",
-                              fontWeight: "bold",
-                              color: log.badge_color || "#D4FF00",
+                              fontWeight: 600,
+                              color: log.badge_color || "#edb449",
                             }}
                           >
                             {log.title}
@@ -2550,8 +2544,8 @@ export default function App() {
                           <span
                             style={{
                               fontSize: "10px",
-                              color: "#64748B",
-                              fontFamily: "monospace",
+                              color: "#6f6e69",
+                              fontFamily: "var(--jo-font-mono)",
                             }}
                           >
                             {new Date(log.timestamp).toLocaleTimeString([], {
@@ -2563,7 +2557,7 @@ export default function App() {
                         <p
                           style={{
                             fontSize: "11px",
-                            color: "#E2E8F0",
+                            color: "#cecdc3",
                             margin: 0,
                             lineHeight: "1.4",
                           }}
@@ -2573,7 +2567,7 @@ export default function App() {
                         <span
                           style={{
                             fontSize: "9px",
-                            color: "#8A96A3",
+                            color: "#9b9587",
                           }}
                         >
                           Source: {log.actor} ({log.actor_type})
@@ -2592,9 +2586,9 @@ export default function App() {
                 marginTop: "16px",
                 padding: "12px",
                 borderRadius: "12px",
-                backgroundColor: "#D4FF00",
+                backgroundColor: "#edb449",
                 color: "#000000",
-                fontWeight: "bold",
+                fontWeight: 600,
                 fontSize: "12px",
                 border: "none",
                 cursor: "pointer",

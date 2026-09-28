@@ -192,6 +192,29 @@ class Customer(Base):
     first_name = Column(String(100), nullable=True)
     last_name = Column(String(100), nullable=True)
     email = Column(String(255), nullable=True)
+    phone = Column(String(40), nullable=True)
+    # Support/ops telemetry (legacy /dashboard/customers)
+    account_status = Column(String(30), nullable=True, index=True)
+    suspension_reason = Column(String(255), nullable=True)
+    suspension_code = Column(String(40), nullable=True)
+    suspension_notes = Column(Text, nullable=True)
+    email_verified = Column(Boolean, nullable=True)
+    phone_verified = Column(Boolean, nullable=True)
+    identity_verified = Column(Boolean, nullable=True)
+    identity_verification_status = Column(String(40), nullable=True)
+    home_branch_id = Column(Integer, nullable=True)
+    partner_name = Column(String(100), nullable=True)
+    outstanding_debt = Column(Float, nullable=True)
+    date_of_birth = Column(DateTime, nullable=True)
+    signed_terms = Column(Boolean, nullable=True)
+    received_helmet_vest = Column(Boolean, nullable=True)
+    registration_status = Column(String(40), nullable=True)
+    email_updates = Column(Boolean, nullable=True)
+    text_updates = Column(Boolean, nullable=True)
+    commands_blocked = Column(Boolean, nullable=True)
+    registered_at = Column(DateTime, nullable=True)
+    first_rental_started_at = Column(DateTime, nullable=True)
+    last_login = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
@@ -343,3 +366,67 @@ class TripReportRow(Base):
     call_outcome = Column(String(30), nullable=True)
     outcome_notes = Column(Text, nullable=True)
     report = relationship("TripReport", back_populates="rows")
+
+
+class BikeInsight(Base):
+    """Derived layer (Pillar 1/4): believed state + confidence + evidence,
+    health score and anomalies. Recomputed by the insights engine; endpoints
+    read snapshots instead of recomputing per request."""
+    __tablename__ = "bike_insights"
+    bike_id = Column(Integer, primary_key=True)
+    bike_name = Column(String(50), nullable=False, index=True)
+    believed_state = Column(String(30), nullable=False, index=True)
+    confidence = Column(Float, default=0.0)
+    health_score = Column(Float, default=100.0)
+    anomaly_score = Column(Float, default=0.0)
+    signals = Column(Text, nullable=True)     # JSON list of flags/evidence
+    anomalies = Column(Text, nullable=True)   # JSON list of anomaly codes
+    evidence = Column(Text, nullable=True)    # JSON list of {signal, value, age_minutes}
+    flag_type = Column(String(20), nullable=True)
+    is_in_rental = Column(Boolean, default=False)
+    battery_pct = Column(Integer, nullable=True)
+    is_online = Column(Boolean, nullable=True)
+    service_state_code = Column(String(50), nullable=True)
+    station_id = Column(Integer, nullable=True)
+    last_lat = Column(Float, nullable=True)
+    last_lng = Column(Float, nullable=True)
+    address = Column(Text, nullable=True)
+    prev_state = Column(String(30), nullable=True)
+    state_changed_at = Column(DateTime, nullable=True)
+    computed_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class StationForecast(Base):
+    """Derived layer (Pillar 3): demand curve + projected stock for each station."""
+    __tablename__ = "station_forecasts"
+    station_id = Column(Integer, primary_key=True)
+    name = Column(String(255), nullable=True)
+    total_docks = Column(Integer, default=0)
+    occupied_now = Column(Integer, default=0)
+    rentable_now = Column(Integer, default=0)
+    forecast = Column(Text, nullable=True)         # JSON: [{hour, demand_out, demand_in, projected_rentable}]
+    demand_curve = Column(Text, nullable=True)     # JSON: hour-of-week means
+    stockout_at = Column(DateTime, nullable=True)
+    overcapacity_at = Column(DateTime, nullable=True)
+    already_low = Column(Boolean, default=False)
+    history_rentals = Column(Integer, default=0)
+    confidence = Column(Float, default=0.0)
+    computed_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class FlagSla(Base):
+    """Derived layer (Pillar 2): aging + SLA for every open support flag."""
+    __tablename__ = "flag_sla"
+    bike_id = Column(Integer, primary_key=True)
+    bike_name = Column(String(50), nullable=False)
+    flag_type = Column(String(20), nullable=False, index=True)
+    opened_at = Column(DateTime, nullable=True)
+    age_minutes = Column(Integer, nullable=True)
+    sla_minutes = Column(Integer, nullable=True)
+    breached = Column(Boolean, default=False, index=True)
+    critical = Column(Boolean, default=False)
+    action_count = Column(Integer, default=0)
+    last_action_at = Column(DateTime, nullable=True)
+    service_state_code = Column(String(50), nullable=True)
+    station_id = Column(Integer, nullable=True)
+    computed_at = Column(DateTime, default=datetime.utcnow)

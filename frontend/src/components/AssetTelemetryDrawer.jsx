@@ -29,13 +29,13 @@ function renderCleanMessage(rawMessage) {
   return parts.map((part, i) => {
     if (part.type === "text") return <span key={i}>{part.value}</span>;
 
-    let color = "#E2E8F0";
+    let color = "#cecdc3";
     if (part.ref.startsWith("customer:")) color = "#9D4EDD";
     else if (part.ref.startsWith("user:")) color = "#9D4EDD";
-    else if (part.ref.startsWith("bike:")) color = "#D4FF00";
-    else if (part.ref.startsWith("station:")) color = "#00E5FF";
-    else if (part.ref.startsWith("port:")) color = "#38BDF8";
-    else if (part.ref.startsWith("rental:")) color = "#F59E0B";
+    else if (part.ref.startsWith("bike:")) color = "#edb449";
+    else if (part.ref.startsWith("station:")) color = "#3aa99f";
+    else if (part.ref.startsWith("port:")) color = "#4385be";
+    else if (part.ref.startsWith("rental:")) color = "#da702c";
 
     return (
       <span key={i} style={{ color, fontWeight: 600 }}>
@@ -281,7 +281,7 @@ export default function AssetTelemetryDrawer(props) {
       })
     : "Online (Active)";
 
-  const battColor = batteryPct >= 50 ? "#00FF66" : batteryPct >= 20 ? "#FFD166" : "#EF476F";
+  const battColor = batteryPct >= 50 ? "#879a39" : batteryPct >= 20 ? "#FFD166" : "#d14d41";
 
   const copyToClipboard = (text, type) => {
     if (!text || text === "Unavailable") return;
@@ -308,8 +308,8 @@ export default function AssetTelemetryDrawer(props) {
       <div style={{
         width: "100%",
         maxWidth: "500px",
-        backgroundColor: "#12161A",
-        borderLeft: "1px solid rgba(255, 255, 255, 0.1)",
+        backgroundColor: "#1c1b1a",
+        borderLeft: "1px solid rgba(206, 205, 195, 0.1)",
         padding: "24px",
         display: "flex",
         flexDirection: "column",
@@ -323,40 +323,39 @@ export default function AssetTelemetryDrawer(props) {
         <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
 
           {/* Header */}
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "1px solid rgba(255, 255, 255, 0.1)", paddingBottom: "14px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "1px solid rgba(206, 205, 195, 0.1)", paddingBottom: "14px" }}>
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "10px", fontWeight: "bold", color: "#D4FF00", textTransform: "uppercase", letterSpacing: "1px" }}>
+                <span style={{ fontSize: "10px", fontWeight: 600, color: "#edb449", textTransform: "uppercase", letterSpacing: "1px" }}>
                   Asset Telemetry
                 </span>
-                <span style={{ padding: "2px 7px", fontSize: "9px", fontWeight: "bold", borderRadius: "999px", backgroundColor: "rgba(0,255,102,0.1)", color: "#00FF66" }}>
+                <span style={{ padding: "2px 7px", fontSize: "9px", fontWeight: 600, borderRadius: "999px", backgroundColor: "rgba(135, 154, 57,0.1)", color: "#879a39" }}>
                   {bike.branch_name || "New York City"}
                 </span>
                 {/* 🔥 LIVE pulse indicator */}
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "9px", color: "#00FF66", fontWeight: "bold" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "9px", color: "#879a39", fontWeight: 600 }}>
                   <span style={{
                     display: "inline-block",
                     width: "6px",
                     height: "6px",
                     borderRadius: "50%",
-                    backgroundColor: "#00FF66",
-                    boxShadow: "0 0 6px #00FF66",
+                    backgroundColor: "#879a39",
                     animation: "pulse 2s ease-in-out infinite"
                   }} />
                   LIVE
                 </span>
               </div>
 
-              <h2 style={{ fontSize: "22px", fontWeight: "900", color: "#FFFFFF", margin: "4px 0 0 0", letterSpacing: "-0.5px" }}>
+              <h2 style={{ fontSize: "22px", fontWeight: 700, color: "#FFFFFF", margin: "4px 0 0 0", letterSpacing: "-0.5px" }}>
                 {bike.name || `Bike #${bike.id}`}
               </h2>
 
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "#8A96A3", marginTop: "3px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "#9b9587", marginTop: "3px" }}>
                 <span>ID: #{bike.id}</span>
                 {bike.vin && (
                   <>
                     <span>•</span>
-                    <span style={{ fontFamily: "monospace", color: "#E2E8F0" }}>{bike.vin}</span>
+                    <span style={{ fontFamily: "var(--jo-font-mono)", color: "#cecdc3" }}>{bike.vin}</span>
                   </>
                 )}
               </div>
@@ -366,13 +365,13 @@ export default function AssetTelemetryDrawer(props) {
               <button
                 onClick={runVerify}
                 disabled={verifying}
-                style={{ background: "#181D24", border: "1px solid rgba(0,255,102,0.3)", color: "#00FF66", borderRadius: "8px", padding: "6px 10px", cursor: "pointer", fontSize: "10px", fontWeight: "700" }}
+                style={{ background: "#282726", border: "1px solid rgba(135, 154, 57,0.3)", color: "#879a39", borderRadius: "8px", padding: "6px 10px", cursor: "pointer", fontSize: "10px", fontWeight: 600 }}
               >
                 {verifying ? "…" : "✓ Verify"}
               </button>
               <button
                 onClick={onClose}
-                style={{ background: "#181D24", border: "1px solid rgba(255,255,255,0.1)", color: "#FFFFFF", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}
+                style={{ background: "#282726", border: "1px solid rgba(206, 205, 195,0.1)", color: "#FFFFFF", borderRadius: "8px", padding: "6px 10px", cursor: "pointer" }}
               >
                 ✕
               </button>
@@ -381,27 +380,27 @@ export default function AssetTelemetryDrawer(props) {
 
           {/* Quick Status Pills */}
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: "bold", backgroundColor: isAvailable ? "rgba(0,255,102,0.15)" : "rgba(239,71,111,0.15)", color: isAvailable ? "#00FF66" : "#EF476F" }}>
+            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: 600, backgroundColor: isAvailable ? "rgba(135, 154, 57,0.15)" : "rgba(209, 77, 65,0.15)", color: isAvailable ? "#879a39" : "#d14d41" }}>
               ● {isAvailable ? "Available" : "Unavailable"}
             </span>
-            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: "bold", backgroundColor: "rgba(0,180,216,0.15)", color: "#00B4D8" }}>
+            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: 600, backgroundColor: "rgba(0,180,216,0.15)", color: "#00B4D8" }}>
               {bike.service_state_code}
             </span>
-            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: "bold", backgroundColor: isOnline ? "rgba(0,255,102,0.1)" : "rgba(239,71,111,0.1)", color: isOnline ? "#00FF66" : "#EF476F" }}>
+            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: 600, backgroundColor: isOnline ? "rgba(135, 154, 57,0.1)" : "rgba(209, 77, 65,0.1)", color: isOnline ? "#879a39" : "#d14d41" }}>
               ● {isOnline ? "Modem Online" : "Modem Offline"}
             </span>
-            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: "bold", backgroundColor: chargingState === "CHARGING" ? "rgba(212,255,0,0.15)" : "rgba(255,255,255,0.05)", color: chargingState === "CHARGING" ? "#D4FF00" : "#8A96A3" }}>
+            <span style={{ padding: "3px 9px", borderRadius: "6px", fontSize: "10px", fontWeight: 600, backgroundColor: chargingState === "CHARGING" ? "rgba(237, 180, 73,0.15)" : "rgba(206, 205, 195,0.05)", color: chargingState === "CHARGING" ? "#edb449" : "#9b9587" }}>
               {chargingState === "CHARGING" ? "⚡ Charging" : "Not Charging"}
             </span>
           </div>
 
           {verify && (
             <div style={{
-              borderRadius: "10px", padding: "10px 12px", backgroundColor: "#181D24",
-              border: `1px solid ${(verify.findings || []).length ? "rgba(239,71,111,0.35)" : "rgba(0,255,102,0.35)"}`,
+              borderRadius: "10px", padding: "10px 12px", backgroundColor: "#282726",
+              border: `1px solid ${(verify.findings || []).length ? "rgba(209, 77, 65,0.35)" : "rgba(135, 154, 57,0.35)"}`,
               display: "flex", flexDirection: "column", gap: "6px",
             }}>
-              <span style={{ fontSize: "10px", fontWeight: "800", color: (verify.findings || []).length ? "#EF476F" : "#00FF66" }}>
+              <span style={{ fontSize: "10px", fontWeight: 650, color: (verify.findings || []).length ? "#d14d41" : "#879a39" }}>
                 {verify.error
                   ? `Verify failed: ${verify.error}`
                   : (verify.findings || []).length
@@ -409,23 +408,23 @@ export default function AssetTelemetryDrawer(props) {
                     : `✅ Matches legacy · ${verify.checked} fields checked`}
               </span>
               {(verify.findings || []).map((f, i) => (
-                <span key={i} style={{ fontSize: "10px", color: "#8A96A3" }}>
-                  <strong style={{ color: "#E2E8F0" }}>{f.field}</strong>: {f.local_value ?? "—"} → {f.legacy_value ?? "—"}{" "}
-                  <em style={{ color: f.classification === "DRIFT" ? "#EF476F" : "#F59E0B" }}>{f.classification}</em>
+                <span key={i} style={{ fontSize: "10px", color: "#9b9587" }}>
+                  <strong style={{ color: "#cecdc3" }}>{f.field}</strong>: {f.local_value ?? "—"} → {f.legacy_value ?? "—"}{" "}
+                  <em style={{ color: f.classification === "DRIFT" ? "#d14d41" : "#da702c" }}>{f.classification}</em>
                 </span>
               ))}
             </div>
           )}
 
           {/* Tabs */}
-          <div style={{ display: "flex", backgroundColor: "#181D24", padding: "3px", borderRadius: "10px", border: "1px solid rgba(255,255,255,0.06)", gap: "4px" }}>
+          <div style={{ display: "flex", backgroundColor: "#282726", padding: "3px", borderRadius: "10px", border: "1px solid rgba(206, 205, 195,0.06)", gap: "4px" }}>
             <button
               onClick={() => setActiveTab("telemetry")}
               style={{
-                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: "bold",
+                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: 600,
                 border: "none", cursor: "pointer",
-                backgroundColor: activeTab === "telemetry" ? "#D4FF00" : "transparent",
-                color: activeTab === "telemetry" ? "#000" : "#8A96A3"
+                backgroundColor: activeTab === "telemetry" ? "#edb449" : "transparent",
+                color: activeTab === "telemetry" ? "#000" : "#9b9587"
               }}
             >
               📊 Telemetry
@@ -433,10 +432,10 @@ export default function AssetTelemetryDrawer(props) {
             <button
               onClick={() => setActiveTab("rentals")}
               style={{
-                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: "bold",
+                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: 600,
                 border: "none", cursor: "pointer",
-                backgroundColor: activeTab === "rentals" ? "#D4FF00" : "transparent",
-                color: activeTab === "rentals" ? "#000" : "#8A96A3"
+                backgroundColor: activeTab === "rentals" ? "#edb449" : "transparent",
+                color: activeTab === "rentals" ? "#000" : "#9b9587"
               }}
             >
               🚲 Rentals
@@ -444,10 +443,10 @@ export default function AssetTelemetryDrawer(props) {
             <button
               onClick={() => setActiveTab("damages")}
               style={{
-                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: "bold",
+                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: 600,
                 border: "none", cursor: "pointer",
-                backgroundColor: activeTab === "damages" ? "#D4FF00" : "transparent",
-                color: activeTab === "damages" ? "#000" : "#8A96A3"
+                backgroundColor: activeTab === "damages" ? "#edb449" : "transparent",
+                color: activeTab === "damages" ? "#000" : "#9b9587"
               }}
             >
               ⚠️ Damages
@@ -455,10 +454,10 @@ export default function AssetTelemetryDrawer(props) {
             <button
               onClick={() => setActiveTab("activity")}
               style={{
-                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: "bold",
+                flex: 1, padding: "8px", borderRadius: "8px", fontSize: "11px", fontWeight: 600,
                 border: "none", cursor: "pointer",
-                backgroundColor: activeTab === "activity" ? "#D4FF00" : "transparent",
-                color: activeTab === "activity" ? "#000" : "#8A96A3"
+                backgroundColor: activeTab === "activity" ? "#edb449" : "transparent",
+                color: activeTab === "activity" ? "#000" : "#9b9587"
               }}
             >
               📜 Activity
@@ -468,20 +467,20 @@ export default function AssetTelemetryDrawer(props) {
           {/* ============ TELEMETRY TAB ============ */}
           {activeTab === "telemetry" && (
             <>
-              <div style={{ borderRadius: "14px", backgroundColor: "#181D24", padding: "14px", border: "1px solid rgba(255, 255, 255, 0.05)", display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div style={{ borderRadius: "10px", backgroundColor: "#282726", padding: "14px", border: "1px solid rgba(206, 205, 195, 0.05)", display: "flex", flexDirection: "column", gap: "8px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: "10px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>📍 Live GPS</span>
-                  <span style={{ fontSize: "10px", fontWeight: "bold", color: "#D4FF00", fontFamily: "monospace" }}>{bike.dock_status}</span>
+                  <span style={{ fontSize: "10px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>📍 Live GPS</span>
+                  <span style={{ fontSize: "10px", fontWeight: 600, color: "#edb449", fontFamily: "var(--jo-font-mono)" }}>{bike.dock_status}</span>
                 </div>
-                <div style={{ backgroundColor: "#0A0D0F", borderRadius: "10px", padding: "12px", textAlign: "center", border: "1px solid rgba(255,255,255,0.04)" }}>
-                  <span style={{ fontSize: "13px", fontWeight: "bold", color: "#FFFFFF" }}>
+                <div style={{ backgroundColor: "#100f0f", borderRadius: "10px", padding: "12px", textAlign: "center", border: "1px solid rgba(206, 205, 195,0.04)" }}>
+                  <span style={{ fontSize: "13px", fontWeight: 600, color: "#FFFFFF" }}>
                     {bike.location_label || "NYC Geofence"}
                   </span>
-                  <span style={{ fontSize: "11px", fontFamily: "monospace", color: "#8A96A3", display: "block", marginTop: "4px" }}>
+                  <span style={{ fontSize: "11px", fontFamily: "var(--jo-font-mono)", color: "#9b9587", display: "block", marginTop: "4px" }}>
                     {bike.coordinates ? `${bike.coordinates.lat.toFixed(5)}, ${bike.coordinates.lng.toFixed(5)}` : "Raw IoT Stream"}
                   </span>
                   {portId && (
-                    <span style={{ fontSize: "10px", color: "#00E5FF", display: "block", marginTop: "6px", fontFamily: "monospace" }}>
+                    <span style={{ fontSize: "10px", color: "#3aa99f", display: "block", marginTop: "6px", fontFamily: "var(--jo-font-mono)" }}>
                       🔌 Port: {portId}
                     </span>
                   )}
@@ -489,118 +488,118 @@ export default function AssetTelemetryDrawer(props) {
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>Battery</span>
+                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
+                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Battery</span>
                   <div style={{ display: "flex", alignItems: "baseline", gap: "6px", marginTop: "2px" }}>
-                    <span style={{ fontSize: "20px", fontWeight: "900", color: battColor }}>{batteryPct}%</span>
-                    <span style={{ fontSize: "10px", fontWeight: "bold", color: battColor }}>
+                    <span style={{ fontSize: "20px", fontWeight: 700, color: battColor }}>{batteryPct}%</span>
+                    <span style={{ fontSize: "10px", fontWeight: 600, color: battColor }}>
                       {batteryPct >= 50 ? "Healthy" : batteryPct >= 20 ? "Mid" : "Critical"}
                     </span>
                   </div>
                 </div>
 
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>IoT Battery</span>
-                  <p style={{ fontSize: "18px", fontWeight: "900", color: "#D4FF00", margin: "2px 0 0 0" }}>
+                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
+                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>IoT Battery</span>
+                  <p style={{ fontSize: "18px", fontWeight: 700, color: "#edb449", margin: "2px 0 0 0" }}>
                     {latest.iotBatteryPct ?? bike.iot_battery_pct ?? "—"}
                     {(latest.iotBatteryPct ?? bike.iot_battery_pct) != null && (
-                      <span style={{ fontSize: "11px", color: "#8A96A3", fontWeight: "normal" }}>%</span>
+                      <span style={{ fontSize: "11px", color: "#9b9587", fontWeight: "normal" }}>%</span>
                     )}
                   </p>
                 </div>
 
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>Est. Range</span>
-                  <p style={{ fontSize: "16px", fontWeight: "900", color: "#D4FF00", margin: "2px 0 0 0" }}>
-                    {rangeKm} <span style={{ fontSize: "11px", color: "#8A96A3", fontWeight: "normal" }}>km</span>
+                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
+                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Est. Range</span>
+                  <p style={{ fontSize: "16px", fontWeight: 700, color: "#edb449", margin: "2px 0 0 0" }}>
+                    {rangeKm} <span style={{ fontSize: "11px", color: "#9b9587", fontWeight: "normal" }}>km</span>
                   </p>
                 </div>
 
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>Odometer</span>
-                  <p style={{ fontSize: "14px", fontWeight: "bold", color: "#FFFFFF", margin: "2px 0 0 0" }}>
-                    {odometerKm} <span style={{ fontSize: "11px", color: "#8A96A3", fontWeight: "normal" }}>km</span>
+                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
+                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Odometer</span>
+                  <p style={{ fontSize: "14px", fontWeight: 600, color: "#FFFFFF", margin: "2px 0 0 0" }}>
+                    {odometerKm} <span style={{ fontSize: "11px", color: "#9b9587", fontWeight: "normal" }}>km</span>
                   </p>
                 </div>
 
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>Hub Lock</span>
-                  <p style={{ fontSize: "13px", fontWeight: "900", color: hubLockState === "LOCKED" ? "#00FF66" : "#FFD166", margin: "4px 0 0 0" }}>
+                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
+                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Hub Lock</span>
+                  <p style={{ fontSize: "13px", fontWeight: 700, color: hubLockState === "LOCKED" ? "#879a39" : "#FFD166", margin: "4px 0 0 0" }}>
                     {hubLockState === "LOCKED" ? "🔒 Locked" : "🔓 Unlocked"}
                   </p>
                 </div>
 
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>Cable Lock</span>
-                  <p style={{ fontSize: "13px", fontWeight: "bold", color: lockState === "LOCKED" ? "#00FF66" : "#FFD166", margin: "4px 0 0 0" }}>
+                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
+                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Cable Lock</span>
+                  <p style={{ fontSize: "13px", fontWeight: 600, color: lockState === "LOCKED" ? "#879a39" : "#FFD166", margin: "4px 0 0 0" }}>
                     {lockState}
                   </p>
                 </div>
 
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>Speed</span>
-                  <p style={{ fontSize: "13px", fontWeight: "bold", color: "#E2E8F0", margin: "4px 0 0 0" }}>
+                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
+                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Speed</span>
+                  <p style={{ fontSize: "13px", fontWeight: 600, color: "#cecdc3", margin: "4px 0 0 0" }}>
                     {Number(latest.speed ?? bike.speed_kmh ?? 0).toFixed(1)} km/h
                   </p>
                 </div>
 
-                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)" }}>
-                  <span style={{ fontSize: "9px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>Customer</span>
-                  <p style={{ fontSize: "13px", fontWeight: "bold", color: customerId ? "#9D4EDD" : "#8A96A3", margin: "4px 0 0 0" }}>
+                <div style={{ padding: "12px", borderRadius: "12px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)" }}>
+                  <span style={{ fontSize: "9px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>Customer</span>
+                  <p style={{ fontSize: "13px", fontWeight: 600, color: customerId ? "#9D4EDD" : "#9b9587", margin: "4px 0 0 0" }}>
                     {customerId ? `#${customerId}` : "Idle / Parked"}
                   </p>
                 </div>
               </div>
 
-              <div style={{ borderRadius: "14px", backgroundColor: "#181D24", padding: "14px", border: "1px solid rgba(255, 255, 255, 0.05)", display: "flex", flexDirection: "column", gap: "10px" }}>
-                <span style={{ fontSize: "10px", fontWeight: "bold", color: "#8A96A3", textTransform: "uppercase" }}>🔑 Hardware Credentials</span>
+              <div style={{ borderRadius: "10px", backgroundColor: "#282726", padding: "14px", border: "1px solid rgba(206, 205, 195, 0.05)", display: "flex", flexDirection: "column", gap: "10px" }}>
+                <span style={{ fontSize: "10px", fontWeight: 600, color: "#9b9587", textTransform: "uppercase" }}>🔑 Hardware Credentials</span>
 
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: "#0A0D0F", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.04)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: "#100f0f", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(206, 205, 195,0.04)" }}>
                   <div>
-                    <span style={{ fontSize: "10px", color: "#8A96A3", display: "block" }}>BLE Key</span>
-                    <span style={{ fontFamily: "monospace", fontSize: "12px", fontWeight: "bold", color: "#D4FF00" }}>
+                    <span style={{ fontSize: "10px", color: "#9b9587", display: "block" }}>BLE Key</span>
+                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "12px", fontWeight: 600, color: "#edb449" }}>
                       {bleKey || "Unavailable"}
                     </span>
                     {bleBroadcast && (
-                      <span style={{ fontSize: "10px", color: "#8A96A3", display: "block", marginTop: "2px" }}>
-                        Broadcast: <span style={{ fontFamily: "monospace", color: "#E2E8F0" }}>{bleBroadcast}</span>
+                      <span style={{ fontSize: "10px", color: "#9b9587", display: "block", marginTop: "2px" }}>
+                        Broadcast: <span style={{ fontFamily: "var(--jo-font-mono)", color: "#cecdc3" }}>{bleBroadcast}</span>
                       </span>
                     )}
                   </div>
                   {bleKey && (
-                    <button onClick={() => copyToClipboard(bleKey, "key")} style={{ background: "#181D24", border: "1px solid rgba(255,255,255,0.1)", color: "#FFFFFF", fontSize: "10px", fontWeight: "bold", padding: "4px 8px", borderRadius: "6px", cursor: "pointer" }}>
+                    <button onClick={() => copyToClipboard(bleKey, "key")} style={{ background: "#282726", border: "1px solid rgba(206, 205, 195,0.1)", color: "#FFFFFF", fontSize: "10px", fontWeight: 600, padding: "4px 8px", borderRadius: "6px", cursor: "pointer" }}>
                       {copiedKey ? "✔ Copied" : "Copy"}
                     </button>
                   )}
                 </div>
 
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: "#0A0D0F", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.04)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", backgroundColor: "#100f0f", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(206, 205, 195,0.04)" }}>
                   <div>
-                    <span style={{ fontSize: "10px", color: "#8A96A3", display: "block" }}>IoT Module IMEI</span>
-                    <span style={{ fontFamily: "monospace", fontSize: "11px", color: "#E2E8F0" }}>
+                    <span style={{ fontSize: "10px", color: "#9b9587", display: "block" }}>IoT Module IMEI</span>
+                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "11px", color: "#cecdc3" }}>
                       {iotImei || "Not Registered"}
                     </span>
                   </div>
                   {iotImei && (
-                    <button onClick={() => copyToClipboard(iotImei, "imei")} style={{ background: "#181D24", border: "1px solid rgba(255,255,255,0.1)", color: "#FFFFFF", fontSize: "10px", fontWeight: "bold", padding: "4px 8px", borderRadius: "6px", cursor: "pointer" }}>
+                    <button onClick={() => copyToClipboard(iotImei, "imei")} style={{ background: "#282726", border: "1px solid rgba(206, 205, 195,0.1)", color: "#FFFFFF", fontSize: "10px", fontWeight: 600, padding: "4px 8px", borderRadius: "6px", cursor: "pointer" }}>
                       {copiedImei ? "✔ Copied" : "Copy"}
                     </button>
                   )}
                 </div>
 
                 {firmwareId != null && (
-                  <div style={{ backgroundColor: "#0A0D0F", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.04)" }}>
-                    <span style={{ fontSize: "10px", color: "#8A96A3", display: "block" }}>Firmware ID</span>
-                    <span style={{ fontFamily: "monospace", fontSize: "11px", color: "#E2E8F0" }}>
+                  <div style={{ backgroundColor: "#100f0f", padding: "8px 12px", borderRadius: "8px", border: "1px solid rgba(206, 205, 195,0.04)" }}>
+                    <span style={{ fontSize: "10px", color: "#9b9587", display: "block" }}>Firmware ID</span>
+                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "11px", color: "#cecdc3" }}>
                       v{firmwareId}
                     </span>
                   </div>
                 )}
               </div>
 
-              <div style={{ padding: "10px 14px", borderRadius: "10px", backgroundColor: "#181D24", border: "1px solid rgba(255,255,255,0.05)", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px" }}>
-                <span style={{ color: "#8A96A3", fontWeight: "bold" }}>Last IoT Heartbeat</span>
-                <span style={{ color: "#FFFFFF", fontFamily: "monospace" }}>{formattedHeartbeat}</span>
+              <div style={{ padding: "10px 14px", borderRadius: "10px", backgroundColor: "#282726", border: "1px solid rgba(206, 205, 195,0.05)", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px" }}>
+                <span style={{ color: "#9b9587", fontWeight: 600 }}>Last IoT Heartbeat</span>
+                <span style={{ color: "#FFFFFF", fontFamily: "var(--jo-font-mono)" }}>{formattedHeartbeat}</span>
               </div>
             </>
           )}
@@ -609,11 +608,11 @@ export default function AssetTelemetryDrawer(props) {
           {activeTab === "rentals" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
               {loadingRentals ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#8A96A3", fontSize: "12px" }}>
+                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
                   Loading rentals...
                 </div>
               ) : rentals.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#8A96A3", fontSize: "12px" }}>
+                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
                   No rentals on record for this bike.
                 </div>
               ) : (
@@ -623,60 +622,60 @@ export default function AssetTelemetryDrawer(props) {
                     style={{
                       padding: "14px",
                       borderRadius: "12px",
-                      backgroundColor: "#181D24",
-                      border: "1px solid rgba(255, 255, 255, 0.05)",
+                      backgroundColor: "#282726",
+                      border: "1px solid rgba(206, 205, 195, 0.05)",
                       display: "flex",
                       flexDirection: "column",
                       gap: "8px",
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                      <span style={{ fontSize: "11px", color: "#8A96A3" }}>{formatRentalDate(r.started_at)}</span>
+                      <span style={{ fontSize: "11px", color: "#9b9587" }}>{formatRentalDate(r.started_at)}</span>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <span style={{ fontSize: "10px", color: "#64748B", fontFamily: "monospace" }}>ID {r.id}</span>
+                        <span style={{ fontSize: "10px", color: "#6f6e69", fontFamily: "var(--jo-font-mono)" }}>ID {r.id}</span>
                         <span
                           style={{
                             padding: "2px 8px",
                             borderRadius: "999px",
                             fontSize: "9px",
-                            fontWeight: "bold",
-                            backgroundColor: r.status === "ACTIVE" ? "rgba(0,255,102,0.15)" : "rgba(138,150,163,0.15)",
-                            color: r.status === "ACTIVE" ? "#00FF66" : "#8A96A3",
+                            fontWeight: 600,
+                            backgroundColor: r.status === "ACTIVE" ? "rgba(135, 154, 57,0.15)" : "rgba(138,150,163,0.15)",
+                            color: r.status === "ACTIVE" ? "#879a39" : "#9b9587",
                           }}
                         >
                           {r.status === "ACTIVE" ? "Active" : r.status === "COMPLETED" ? "Completed" : r.status}
                         </span>
                         {r.late_fee && (
-                          <span style={{ padding: "2px 8px", borderRadius: "999px", fontSize: "9px", fontWeight: "bold", backgroundColor: "rgba(245,158,11,0.15)", color: "#F59E0B" }}>
+                          <span style={{ padding: "2px 8px", borderRadius: "999px", fontSize: "9px", fontWeight: 600, backgroundColor: "rgba(218, 112, 44,0.15)", color: "#da702c" }}>
                             Late Fee
                           </span>
                         )}
                       </div>
                     </div>
 
-                    <span style={{ fontSize: "13px", fontWeight: "bold", color: "#FFFFFF" }}>
+                    <span style={{ fontSize: "13px", fontWeight: 600, color: "#FFFFFF" }}>
                       {r.customer_name || (r.customer_id ? `Customer #${r.customer_id}` : "Unknown Customer")}
                     </span>
 
                     {r.customer_email && (
-                      <span style={{ fontSize: "11px", color: "#8A96A3" }}>
+                      <span style={{ fontSize: "11px", color: "#9b9587" }}>
                         {r.customer_email}
                       </span>
                     )}
 
                     {r.pass_name && (
-                      <span style={{ fontSize: "11px", color: "#D4FF00", fontWeight: "bold" }}>
+                      <span style={{ fontSize: "11px", color: "#edb449", fontWeight: 600 }}>
                         {r.pass_name}{r.pass_type ? ` · ${r.pass_type}` : ""}
                       </span>
                     )}
 
                     {r.overage_total > 0 && (
-                      <span style={{ fontSize: "12px", fontWeight: "bold", color: "#00FF66" }}>
+                      <span style={{ fontSize: "12px", fontWeight: 600, color: "#879a39" }}>
                         USD {Number(r.overage_total).toFixed(2)}
                       </span>
                     )}
 
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", fontSize: "11px", color: "#8A96A3" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", fontSize: "11px", color: "#9b9587" }}>
                       <span style={{ flex: 1, lineHeight: 1.4 }}>
                         {r.start_station_address || (r.start_station_id ? `Station #${r.start_station_id}` : "—")}
                       </span>
@@ -686,7 +685,7 @@ export default function AssetTelemetryDrawer(props) {
                     </div>
 
                     {(r.duration_minutes != null || r.distance_meters != null) && (
-                      <div style={{ display: "flex", gap: "10px", fontSize: "10px", color: "#64748B" }}>
+                      <div style={{ display: "flex", gap: "10px", fontSize: "10px", color: "#6f6e69" }}>
                         {r.duration_minutes != null && <span>{r.duration_minutes} min</span>}
                         {r.distance_meters != null && <span>{(r.distance_meters / 1000).toFixed(2)} km</span>}
                       </div>
@@ -695,7 +694,7 @@ export default function AssetTelemetryDrawer(props) {
                 ))
               )}
               {rentals.length > 0 && (rentalsHasMore || loadingMoreRentals) && (
-                <div style={{ textAlign: "center", padding: "10px", color: "#8A96A3", fontSize: "11px" }}>
+                <div style={{ textAlign: "center", padding: "10px", color: "#9b9587", fontSize: "11px" }}>
                   {loadingMoreRentals ? "Loading more..." : "Scroll for more"}
                 </div>
               )}
@@ -706,11 +705,11 @@ export default function AssetTelemetryDrawer(props) {
           {activeTab === "damages" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
               {loadingDamages ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#8A96A3", fontSize: "12px" }}>
+                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
                   Loading damage reports...
                 </div>
               ) : damages.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#8A96A3", fontSize: "12px" }}>
+                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
                   No damage reports on record for this bike.
                 </div>
               ) : (
@@ -720,8 +719,8 @@ export default function AssetTelemetryDrawer(props) {
                     style={{
                       padding: "14px",
                       borderRadius: "12px",
-                      backgroundColor: "#181D24",
-                      border: "1px solid rgba(239, 71, 111, 0.2)",
+                      backgroundColor: "#282726",
+                      border: "1px solid rgba(209, 77, 65, 0.2)",
                       display: "flex",
                       flexDirection: "column",
                       gap: "8px",
@@ -733,28 +732,28 @@ export default function AssetTelemetryDrawer(props) {
                           padding: "2px 8px",
                           borderRadius: "999px",
                           fontSize: "9px",
-                          fontWeight: "bold",
-                          backgroundColor: d.status === "PENDING" ? "rgba(245,158,11,0.15)" : "rgba(138,150,163,0.15)",
-                          color: d.status === "PENDING" ? "#F59E0B" : "#8A96A3",
+                          fontWeight: 600,
+                          backgroundColor: d.status === "PENDING" ? "rgba(218, 112, 44,0.15)" : "rgba(138,150,163,0.15)",
+                          color: d.status === "PENDING" ? "#da702c" : "#9b9587",
                         }}
                       >
                         {d.status === "PENDING" ? "Active" : d.status}
                       </span>
-                      <span style={{ fontSize: "10px", color: "#64748B", fontFamily: "monospace" }}>ID {d.id}</span>
+                      <span style={{ fontSize: "10px", color: "#6f6e69", fontFamily: "var(--jo-font-mono)" }}>ID {d.id}</span>
                     </div>
 
-                    <span style={{ fontSize: "11px", color: "#8A96A3" }}>
+                    <span style={{ fontSize: "11px", color: "#9b9587" }}>
                       Reported by {d.reported_by}
                       {d.reported_by_id ? ` #${d.reported_by_id}` : ""}
                     </span>
 
-                    <span style={{ fontSize: "14px", fontWeight: "bold", color: "#FFFFFF" }}>{d.title}</span>
+                    <span style={{ fontSize: "14px", fontWeight: 600, color: "#FFFFFF" }}>{d.title}</span>
 
                     {d.notes && (
-                      <span style={{ fontSize: "11px", color: "#CBD5E1", lineHeight: 1.5 }}>{d.notes}</span>
+                      <span style={{ fontSize: "11px", color: "#cecdc3", lineHeight: 1.5 }}>{d.notes}</span>
                     )}
 
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10px", color: "#64748B" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10px", color: "#6f6e69" }}>
                       <span>{formatRentalDate(d.created_at)}</span>
                       {d.rental_id && <span>Rental #{d.rental_id}</span>}
                     </div>
@@ -768,11 +767,11 @@ export default function AssetTelemetryDrawer(props) {
           {activeTab === "activity" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               {loadingActivity ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#8A96A3", fontSize: "12px" }}>
+                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
                   Loading activity stream...
                 </div>
               ) : activity.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#8A96A3", fontSize: "12px" }}>
+                <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
                   No activity recorded in the last 24 hours.
                 </div>
               ) : (
@@ -782,28 +781,28 @@ export default function AssetTelemetryDrawer(props) {
                     style={{
                       padding: "12px 14px",
                       borderRadius: "10px",
-                      backgroundColor: "#181D24",
-                      border: "1px solid rgba(255, 255, 255, 0.05)",
+                      backgroundColor: "#282726",
+                      border: "1px solid rgba(206, 205, 195, 0.05)",
                       display: "flex",
                       flexDirection: "column",
                       gap: "6px",
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                      <span style={{ fontSize: "11px", fontWeight: "bold", color: ev.badge_color || "#D4FF00" }}>
+                      <span style={{ fontSize: "11px", fontWeight: 600, color: ev.badge_color || "#edb449" }}>
                         {ev.title}
                       </span>
-                      <span style={{ fontSize: "10px", color: "#64748B", fontFamily: "monospace", whiteSpace: "nowrap" }}>
+                      <span style={{ fontSize: "10px", color: "#6f6e69", fontFamily: "var(--jo-font-mono)", whiteSpace: "nowrap" }}>
                         {new Date(ev.source_timestamp).toLocaleString([], {
                           month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
                         })}
                       </span>
                     </div>
-                    <p style={{ fontSize: "11px", color: "#E2E8F0", margin: 0, lineHeight: "1.55", wordBreak: "break-word" }}>
+                    <p style={{ fontSize: "11px", color: "#cecdc3", margin: 0, lineHeight: "1.55", wordBreak: "break-word" }}>
                       {renderCleanMessage(ev.message)}
                     </p>
-                    <div style={{ display: "flex", gap: "8px", fontSize: "9px", color: "#8A96A3", flexWrap: "wrap" }}>
-                      <span>Actor: <strong style={{ color: "#CBD5E1" }}>{ev.actor_type}</strong></span>
+                    <div style={{ display: "flex", gap: "8px", fontSize: "9px", color: "#9b9587", flexWrap: "wrap" }}>
+                      <span>Actor: <strong style={{ color: "#cecdc3" }}>{ev.actor_type}</strong></span>
                       {ev.rental_id && <span>· Rental #{ev.rental_id}</span>}
                       {ev.station_id && <span>· Station #{ev.station_id}</span>}
                       {ev.port_id && <span>· Port {ev.port_id}</span>}
@@ -823,9 +822,9 @@ export default function AssetTelemetryDrawer(props) {
             marginTop: "16px",
             padding: "12px",
             borderRadius: "12px",
-            backgroundColor: "#D4FF00",
+            backgroundColor: "#edb449",
             color: "#000000",
-            fontWeight: "800",
+            fontWeight: 650,
             fontSize: "12px",
             border: "none",
             cursor: "pointer"

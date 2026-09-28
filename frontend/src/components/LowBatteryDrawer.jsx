@@ -4,10 +4,10 @@ import {
 } from '../utils/geo.js';
 
 function battColor(pct) {
-  if (pct <= 5) return '#EF476F';
-  if (pct <= 10) return '#F97316';
-  if (pct < 20) return '#F59E0B';
-  return '#8A96A3';
+  if (pct <= 5) return '#d14d41';
+  if (pct <= 10) return '#da702c';
+  if (pct < 20) return '#da702c';
+  return '#9b9587';
 }
 
 export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events = {}, stations = [], onSelectBike }) {
@@ -65,9 +65,9 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
   if (!isOpen) return null;
 
   const Stat = ({ label, value, color }) => (
-    <div style={{ backgroundColor: '#181D24', borderRadius: '10px', padding: '10px', border: '1px solid rgba(255,255,255,0.05)' }}>
-      <span style={{ fontSize: '9px', color: '#8A96A3', textTransform: 'uppercase', fontWeight: 'bold' }}>{label}</span>
-      <div style={{ fontSize: '18px', fontWeight: '900', color }}>{value}</div>
+    <div style={{ backgroundColor: '#282726', borderRadius: '10px', padding: '10px', border: '1px solid rgba(206, 205, 195,0.05)' }}>
+      <span style={{ fontSize: '9px', color: '#9b9587', textTransform: 'uppercase', fontWeight: 'bold' }}>{label}</span>
+      <div style={{ fontSize: '18px', fontWeight: 700, color }}>{value}</div>
     </div>
   );
 
@@ -76,19 +76,19 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
     const sv = googleStreetView(lat, lng);
     return (
       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        <button onClick={() => copy(v.id, address)} style={btn('#20262E', 'rgba(255,255,255,0.1)', '#FFFFFF')}>
+        <button onClick={() => copy(v.id, address)} style={btn('#343331', 'rgba(206, 205, 195,0.1)', '#FFFFFF')}>
           {copiedId === v.id ? '✔ Copied' : '📋 Copy'}
         </button>
-        <a href={gmapsLink(lat, lng, address) || '#'} target="_blank" rel="noopener noreferrer" style={linkBtn('rgba(212,255,0,0.1)', 'rgba(212,255,0,0.3)', '#D4FF00')}>
+        <a href={gmapsLink(lat, lng, address) || '#'} target="_blank" rel="noopener noreferrer" style={linkBtn('rgba(237, 180, 73,0.1)', 'rgba(237, 180, 73,0.3)', '#edb449')}>
           📍 Maps
         </a>
         {sv && (
-          <a href={sv} target="_blank" rel="noopener noreferrer" style={linkBtn('rgba(0,229,255,0.1)', 'rgba(0,229,255,0.3)', '#00E5FF')}>
+          <a href={sv} target="_blank" rel="noopener noreferrer" style={linkBtn('rgba(58, 169, 159,0.1)', 'rgba(58, 169, 159,0.3)', '#3aa99f')}>
             🚶 Street
           </a>
         )}
         {onSelectBike && (
-          <button onClick={() => onSelectBike(v.id)} style={btn('rgba(56,189,248,0.12)', 'rgba(56,189,248,0.3)', '#38BDF8')}>
+          <button onClick={() => onSelectBike(v.id)} style={btn('rgba(67, 133, 190,0.12)', 'rgba(67, 133, 190,0.3)', '#4385be')}>
             🚲 Telemetry
           </button>
         )}
@@ -109,30 +109,30 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
     const { v, ev, lat, lng, address, pct } = r;
     return (
       <div key={v.id} style={{
-        borderRadius: '14px', backgroundColor: '#181D24',
+        borderRadius: '14px', backgroundColor: '#282726',
         border: `1px solid ${battColor(pct)}55`, padding: '14px',
         display: 'flex', flexDirection: 'column', gap: '10px',
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontWeight: '800', color: '#FFFFFF', fontSize: '14px' }}>
-            {v.name} <span style={{ color: '#64748B', fontWeight: '600', fontSize: '11px' }}>#{v.id}</span>
+          <span style={{ fontWeight: 650, color: '#FFFFFF', fontSize: '14px' }}>
+            {v.name} <span style={{ color: '#6f6e69', fontWeight: '600', fontSize: '11px' }}>#{v.id}</span>
           </span>
           <span style={{
-            padding: '3px 9px', borderRadius: '999px', fontSize: '11px', fontWeight: '900',
+            padding: '3px 9px', borderRadius: '999px', fontSize: '11px', fontWeight: 700,
             backgroundColor: `${battColor(pct)}22`, color: battColor(pct),
           }}>{pct}%</span>
         </div>
 
-        <div style={{ fontSize: '11px', color: '#8A96A3' }}>
+        <div style={{ fontSize: '11px', color: '#9b9587' }}>
           {ev.went_low_at
-            ? <>Went low at <strong style={{ color: '#E2E8F0' }}>{ev.battery_at_event != null ? `${ev.battery_at_event}%` : ''}</strong> · {formatWhen(ev.went_low_at)}</>
-            : <span style={{ color: '#64748B' }}>No low-battery event on record</span>}
+            ? <>Went low at <strong style={{ color: '#cecdc3' }}>{ev.battery_at_event != null ? `${ev.battery_at_event}%` : ''}</strong> · {formatWhen(ev.went_low_at)}</>
+            : <span style={{ color: '#6f6e69' }}>No low-battery event on record</span>}
         </div>
 
         {lat != null && (
           <div style={{
             position: 'relative', borderRadius: '10px', overflow: 'hidden',
-            border: '1px solid rgba(255,255,255,0.08)', lineHeight: 0, backgroundColor: '#0A0D0F',
+            border: '1px solid rgba(206, 205, 195,0.08)', lineHeight: 0, backgroundColor: '#100f0f',
           }}>
             <img
               src={esriSnapshot(lat, lng)}
@@ -143,19 +143,18 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
             <span style={{
               position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
               width: '10px', height: '10px', borderRadius: '50%',
-              backgroundColor: '#EF476F', border: '2px solid #FFFFFF',
-              boxShadow: '0 0 8px rgba(0,0,0,0.8)',
+              backgroundColor: '#d14d41', border: '2px solid #FFFFFF',
             }} />
           </div>
         )}
 
         <div style={{ fontSize: '11px', lineHeight: 1.5 }}>
-          <div style={{ color: '#64748B', fontSize: '10px', textTransform: 'uppercase', fontWeight: 'bold' }}>
+          <div style={{ color: '#6f6e69', fontSize: '10px', textTransform: 'uppercase', fontWeight: 'bold' }}>
             {r.docked ? 'Docked at' : 'Last seen'}
           </div>
-          <span style={{ color: '#E2E8F0' }}>{address || 'Address unavailable'}</span>
+          <span style={{ color: '#cecdc3' }}>{address || 'Address unavailable'}</span>
           {lat != null && (
-            <div style={{ color: '#64748B', fontFamily: 'monospace', fontSize: '10px', marginTop: '2px' }}>
+            <div style={{ color: '#6f6e69', fontFamily: 'monospace', fontSize: '10px', marginTop: '2px' }}>
               {lat.toFixed(5)}, {lng.toFixed(5)}
             </div>
           )}
@@ -168,18 +167,18 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
 
   const renderCompact = (r) => (
     <div key={r.v.id} style={{
-      borderRadius: '10px', backgroundColor: '#181D24', padding: '10px 12px',
-      border: '1px solid rgba(255,255,255,0.05)', display: 'flex', flexDirection: 'column', gap: '6px',
+      borderRadius: '10px', backgroundColor: '#282726', padding: '10px 12px',
+      border: '1px solid rgba(206, 205, 195,0.05)', display: 'flex', flexDirection: 'column', gap: '6px',
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontWeight: '700', color: '#E2E8F0', fontSize: '12px' }}>
-          {r.v.name} <span style={{ color: '#64748B', fontSize: '10px' }}>#{r.v.id}</span>
+        <span style={{ fontWeight: '700', color: '#cecdc3', fontSize: '12px' }}>
+          {r.v.name} <span style={{ color: '#6f6e69', fontSize: '10px' }}>#{r.v.id}</span>
         </span>
-        <span style={{ fontSize: '10px', color: '#8A96A3' }}>
+        <span style={{ fontSize: '10px', color: '#9b9587' }}>
           {r.v.is_online ? 'online' : 'offline'} · {r.v.dock_status}
         </span>
       </div>
-      <span style={{ fontSize: '10px', color: '#64748B' }}>
+      <span style={{ fontSize: '10px', color: '#6f6e69' }}>
         {r.docked ? 'Docked at ' : 'Last seen '}{r.address || '—'}
       </span>
       {renderButtons(r)}
@@ -192,48 +191,48 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
       justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
     }}>
       <div style={{
-        width: '100%', maxWidth: '560px', backgroundColor: '#12161A',
-        borderLeft: '1px solid rgba(255,255,255,0.1)', padding: '24px',
+        width: '100%', maxWidth: '560px', backgroundColor: '#1c1b1a',
+        borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
         boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '14px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>🔋</span>
-                <h2 style={{ fontSize: '16px', fontWeight: '900', color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
                   Low Battery — overview
                 </h2>
               </div>
-              <p style={{ fontSize: '11px', color: '#8A96A3', margin: '4px 0 0 0' }}>
+              <p style={{ fontSize: '11px', color: '#9b9587', margin: '4px 0 0 0' }}>
                 {bikes.length} bikes under 20% · {confirmed.length} confirmed low · {unknown.length} no reading
               </p>
             </div>
             <button onClick={onClose} style={{
-              background: '#181D24', border: '1px solid rgba(255,255,255,0.1)',
+              background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
               color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer',
             }}>✕</button>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
-            <Stat label="Confirmed" value={confirmed.length} color="#EF476F" />
-            <Stat label="No reading" value={unknown.length} color="#8A96A3" />
-            <Stat label="Docked" value={dockedCount} color="#00E5FF" />
-            <Stat label="Free" value={bikes.length - dockedCount} color="#D4FF00" />
+            <Stat label="Confirmed" value={confirmed.length} color="#d14d41" />
+            <Stat label="No reading" value={unknown.length} color="#9b9587" />
+            <Stat label="Docked" value={dockedCount} color="#3aa99f" />
+            <Stat label="Free" value={bikes.length - dockedCount} color="#edb449" />
           </div>
 
           {rollup.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={{ fontSize: '10px', color: '#8A96A3', fontWeight: 'bold', textTransform: 'uppercase' }}>
+              <span style={{ fontSize: '10px', color: '#9b9587', fontWeight: 'bold', textTransform: 'uppercase' }}>
                 Hotspots by station
               </span>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                 {rollup.map((s) => (
                   <span key={s.id} style={{
                     padding: '3px 9px', borderRadius: '999px', fontSize: '10px', fontWeight: '700',
-                    backgroundColor: 'rgba(239,71,111,0.12)', color: '#F59E0B',
-                    border: '1px solid rgba(239,71,111,0.25)',
+                    backgroundColor: 'rgba(209, 77, 65,0.12)', color: '#da702c',
+                    border: '1px solid rgba(209, 77, 65,0.25)',
                   }}>
                     #{s.id} · {s.n}
                   </span>
@@ -243,11 +242,11 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <span style={{ fontSize: '11px', fontWeight: '800', color: '#F59E0B' }}>
+            <span style={{ fontSize: '11px', fontWeight: 650, color: '#da702c' }}>
               Confirmed low (1–19%)
             </span>
             {confirmed.length === 0
-              ? <span style={{ fontSize: '11px', color: '#64748B' }}>None.</span>
+              ? <span style={{ fontSize: '11px', color: '#6f6e69' }}>None.</span>
               : confirmed.map(renderConfirmed)}
           </div>
 
@@ -259,10 +258,10 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
                 background: 'none', border: 'none', cursor: 'pointer', padding: 0,
               }}
             >
-              <span style={{ fontSize: '11px', fontWeight: '800', color: '#8A96A3' }}>
+              <span style={{ fontSize: '11px', fontWeight: 650, color: '#9b9587' }}>
                 No reading / offline — 0% ({unknown.length})
               </span>
-              <span style={{ fontSize: '11px', color: '#64748B' }}>{showUnknown ? '▲ hide' : '▼ show'}</span>
+              <span style={{ fontSize: '11px', color: '#6f6e69' }}>{showUnknown ? '▲ hide' : '▼ show'}</span>
             </button>
             {showUnknown && unknown.map(renderCompact)}
           </div>
@@ -270,7 +269,7 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
 
         <button onClick={onClose} style={{
           width: '100%', marginTop: '16px', padding: '12px', borderRadius: '12px',
-          backgroundColor: '#D4FF00', color: '#000000', fontWeight: '800',
+          backgroundColor: '#edb449', color: '#000000', fontWeight: 650,
           fontSize: '12px', border: 'none', cursor: 'pointer',
         }}>
           Close

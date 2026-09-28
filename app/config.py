@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     RENTAL_TRACK_RETENTION_DAYS: int = 30
     RENTAL_SYNC_PAGE_SIZE: int = 100
 
+    # Field-team Slack route posting (optional; copy-to-clipboard works without it)
+    SLACK_BOT_TOKEN: Optional[str] = None
+    SLACK_ROUTES_CHANNEL: Optional[str] = None
+
     class Config:
         env_file = ".env"
         extra = "allow"

@@ -22,8 +22,8 @@ export default function DiscrepancyDrawer({
       <div style={{
         width: '100%',
         maxWidth: '480px',
-        backgroundColor: '#12161A',
-        borderLeft: '1px solid rgba(255, 255, 255, 0.1)',
+        backgroundColor: '#1c1b1a',
+        borderLeft: '1px solid rgba(206, 205, 195, 0.1)',
         padding: '24px',
         display: 'flex',
         flexDirection: 'column',
@@ -33,21 +33,21 @@ export default function DiscrepancyDrawer({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto' }}>
           
           {/* Header */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '14px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>⚠️</span>
-                <h2 style={{ fontSize: '16px', fontWeight: '900', color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
                   Discrepancy & Triage Center
                 </h2>
               </div>
-              <p style={{ fontSize: '11px', color: '#8A96A3', margin: '4px 0 0 0' }}>
+              <p style={{ fontSize: '11px', color: '#9b9587', margin: '4px 0 0 0' }}>
                 {discrepancies.length} Active System Contradictions & Safety Holds
               </p>
             </div>
             <button
               onClick={onClose}
-              style={{ background: '#181D24', border: '1px solid rgba(255,255,255,0.1)', color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}
+              style={{ background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)', color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}
             >
               ✕
             </button>
@@ -56,7 +56,7 @@ export default function DiscrepancyDrawer({
           {/* Discrepancy Cards */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {discrepancies.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '40px 20px', color: '#8A96A3' }}>
+              <div style={{ textAlign: 'center', padding: '40px 20px', color: '#9b9587' }}>
                 🎉 Zero operational contradictions! Fleet telemetry is in 100% consensus with ground truth.
               </div>
             ) : (
@@ -67,8 +67,8 @@ export default function DiscrepancyDrawer({
                     key={index}
                     style={{
                       borderRadius: '14px',
-                      backgroundColor: '#181D24',
-                      border: `1px solid ${isCritical ? 'rgba(239, 71, 111, 0.4)' : 'rgba(245, 158, 11, 0.3)'}`,
+                      backgroundColor: '#282726',
+                      border: `1px solid ${isCritical ? 'rgba(209, 77, 65, 0.4)' : 'rgba(218, 112, 44, 0.3)'}`,
                       padding: '14px',
                       display: 'flex',
                       flexDirection: 'column',
@@ -76,22 +76,22 @@ export default function DiscrepancyDrawer({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontWeight: '800', color: '#FFFFFF', fontSize: '13px' }}>
+                      <span style={{ fontWeight: 650, color: '#FFFFFF', fontSize: '13px' }}>
                         Bike #{d.name || d.bike_name}
                       </span>
                       <span style={{
                         padding: '2px 8px',
                         borderRadius: '999px',
                         fontSize: '9px',
-                        fontWeight: '800',
-                        backgroundColor: isCritical ? 'rgba(239, 71, 111, 0.15)' : 'rgba(245, 158, 11, 0.15)',
-                        color: isCritical ? '#EF476F' : '#F59E0B'
+                        fontWeight: 650,
+                        backgroundColor: isCritical ? 'rgba(209, 77, 65, 0.15)' : 'rgba(218, 112, 44, 0.15)',
+                        color: isCritical ? '#d14d41' : '#da702c'
                       }}>
                         {d.type || (d.is_admin_locked ? 'SAFETY_HOLD' : 'CONTRADICTION')}
                       </span>
                     </div>
 
-                    <p style={{ fontSize: '11px', color: '#94A3B8', margin: 0, lineHeight: '1.4' }}>
+                    <p style={{ fontSize: '11px', color: '#b7b1a4', margin: 0, lineHeight: '1.4' }}>
                       {d.contradiction_details || d.admin_lock_reason || 'Local human repair shielded against legacy Workshop status.'}
                     </p>
 
@@ -103,9 +103,9 @@ export default function DiscrepancyDrawer({
                             flex: 1,
                             padding: '6px',
                             borderRadius: '8px',
-                            backgroundColor: 'rgba(212, 255, 0, 0.1)',
-                            border: '1px solid rgba(212, 255, 0, 0.3)',
-                            color: '#D4FF00',
+                            backgroundColor: 'rgba(237, 180, 73, 0.1)',
+                            border: '1px solid rgba(237, 180, 73, 0.3)',
+                            color: '#edb449',
                             fontSize: '10px',
                             fontWeight: '700',
                             cursor: 'pointer'
@@ -120,8 +120,8 @@ export default function DiscrepancyDrawer({
                           flex: 1,
                           padding: '6px',
                           borderRadius: '8px',
-                          backgroundColor: '#20262E',
-                          border: '1px solid rgba(255, 255, 255, 0.1)',
+                          backgroundColor: '#343331',
+                          border: '1px solid rgba(206, 205, 195, 0.1)',
                           color: '#FFFFFF',
                           fontSize: '10px',
                           fontWeight: '700',
@@ -146,9 +146,9 @@ export default function DiscrepancyDrawer({
             marginTop: '16px',
             padding: '12px',
             borderRadius: '12px',
-            backgroundColor: '#D4FF00',
+            backgroundColor: '#edb449',
             color: '#000000',
-            fontWeight: '800',
+            fontWeight: 650,
             fontSize: '12px',
             border: 'none',
             cursor: 'pointer'

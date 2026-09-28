@@ -175,3 +175,87 @@ of the shown bikes.
 **Consequence:** The app is deployable behind any host/proxy with zero code
 changes, and the map reads like legacy's while keeping per-bike precision and
 freshness tooling.
+
+## D19 — "Admin Dock" tab mirrors legacy's full admin-docked set
+**Context:** Legacy has two separate views: the **"Dock Status: Admin docked"**
+filter (all admin-docked bikes, currently 55) and the **"Misplaced bikes"**
+list (the stationless subset, ~8). Our Admin Dock tab implemented only the
+latter (`ADMIN_DOCKED AND station_id IS NULL`, D14), so it showed 8 while
+legacy's filter showed 55.
+**Decision:** `GET /api/v1/fleet/misplaced` returns **all** bikes with
+`legacy_dock_status == ADMIN_DOCKED`, carrying `misplaced: true` for the
+stationless subset. The tab defaults to "All admin docked" (matching legacy's
+count exactly) with a "No station" toggle + badge for the misplaced subset;
+cards show service state, lock state (immobilizer), and odometer like legacy's
+columns.
+**Consequence:** Counts match legacy 55 = 55, and the stationless misplaced
+set remains visible as a flagged subset rather than replacing the tab.
+
+## D20 — Users directory replaces the Repairs tab
+**Context:** Legacy's Users page (57,952 customers) shows ID, Name, Email,
+Phone, Home Branch, verification badges and status. Our Customer table only
+held first/last/email from rental upserts, and the cockpit's Repairs tab was
+unused (0 tickets).
+**Decision:** Removed the Repairs tab from the UI (backend maintenance
+endpoints remain). Customers are now synced from `/dashboard/customers`:
+a newest-updated delta each incremental cycle plus a cursor backfill
+(10 pages/hour) in full_sync. The Customer model gained phone, account_status,
+suspension_reason, email/phone/identity verification, identity verification
+status, home branch, partner, outstanding debt, registered/first-rental/
+last-login timestamps. `GET /api/v1/users` serves search (name/email/phone/id),
+status filter, pagination, and — beyond legacy — per-user rental counts and
+last-rental time.
+**Consequence:** Supervisors get a searchable user directory with richer
+context (rental history, debt, suspensions) than legacy's flat table. Legacy
+remains read-only; note `suspensionReason` arrives as a dict and is coerced.
+
+## D21 — Derived insight layer (the race-strategy pivot)
+**Context:** JOCO OS was ~70% "better display of legacy" and ~30% novel. To
+provide decision value legacy structurally cannot (no second source of truth,
+no prediction, no accountability trail), we added a derived layer that computes
+on top of the mirror.
+**Decision:** New service `app/services/insights.py` rebuilds three snapshot
+tables on a schedule (bike insights/SLA every 90s, station forecasts every
+~6 min; on-demand via `POST /api/v1/insights/refresh`), so the read path is a
+cheap SELECT:
+- **Pillar 1 — Bike State Estimator** (`bike_insights`): believed state
+  (FLAGGED_*/IN_TRANSIT/RENTABLE/DOCKED_UNRENTABLE/LOST_SUSPECT/ABANDONED_SUSPECT/
+  IDLE_UNDOCKED/OFFLINE) with confidence, evidence chain and prior-state change
+  tracking. LOST requires corroborating evidence (offline >24h AND zero battery
+  or stale GPS), not just a quiet IoT module.
+- **Pillar 2 — SLA & accountability** (`flag_sla`): per open flag, `opened_at`
+  from the service-state event, age vs SLA (Collect 24h / Service On Site 48h /
+  Inspect 72h / Admin Dock 96h), breach/critical (2×) and human action counts.
+- **Pillar 3 — Station forecasting** (`station_forecasts`): hour-of-week demand
+  curve from 28d of rentals + current stock → 12h projected rentable,
+  stockout/overcapacity timestamps (only for stations with >=5 historical flows,
+  and only as *transitions*; already-low is reported separately), with a
+  confidence from history volume.
+- **Pillar 4 — Anomaly/health**: per-bike health score + anomaly codes
+  (dock disputes, IoT offline, battery zero, unlock failures, contradictions)
+  and a fleet stream-health check (24h event volume vs 7d baseline).
+- **Pillar 5 — Replay**: `/api/v1/replay` timeline (with GPS) for any bike or
+  station over a 1h–14d window.
+**Consequence:** Supervisors get believed-state-with-confidence, SLA breach
+tracking, stockout predictions hours ahead, anomaly triage and event replay —
+none of which legacy can express. Everything still derives from the read-only
+mirror; snapshots (not per-request computes) keep it cheap (full recompute
+approx 1.3s). UI: the 🧠 Ops Intel tab with five sub-views.
+
+## D22 — Dispatch routes rendered in the field team's Slack format
+**Context:** Supervisors hand-type routes into `#fieldteam-routes` in a compact
+human format (`Route: @Name` / vehicle line / `• W14 SOS (1)` / `• E27 SOS (2)` /
+`• TEEWXB` / `• E30 check`). Our CVRP manifest was machine-shaped
+(STEP/ACTION/TARGET/VAN LOAD), so sending a route meant manual translation.
+**Decision:** `app/services/route_text.py` renders any manifest into that exact
+format: station short labels derived from the legacy station name
+(`Icon Pkg: W 29 St, 11th Ave & 10th Ave` → `W29&11`, matching what supervisors
+already type), `SOS (n)` for deploys, bare bike code for collections, `<code> check`
+for inspect-on-site, and a vehicle line with `(empty)` / `(n on board)`. The
+optimizer response now carries `slack_route`; the Route modal shows it in an
+editable mono pane with **Copy for Slack**, plus an optional **Send to channel**
+via `POST /api/v1/dispatch/slack-route` (needs `SLACK_BOT_TOKEN` +
+`SLACK_ROUTES_CHANNEL`; returns a clear hint otherwise).
+**Consequence:** Route dispatch becomes copy-one-thing-and-paste, or one click
+when a Slack bot is configured. Slack is written to; the legacy fleet API is
+never touched.

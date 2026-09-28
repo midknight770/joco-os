@@ -8,17 +8,17 @@ const BASEMAP_STYLES = [
   'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
 ];
 const NYC_CENTER = [-73.9712, 40.7505];
-const FLAG_COLORS = { COLLECT: '#FF4D4D', SERVICE_ON_SITE: '#FFB020', INSPECT: '#38BDF8', ADMIN_DOCK: '#A78BFA' };
-const FRESH_COLOR = '#FF2D95';
-const FLEET_COLOR = '#94A3B8';
-const CLUSTER_COLOR = '#F59E0B';
+const FLAG_COLORS = { COLLECT: '#d14d41', SERVICE_ON_SITE: '#FFB020', INSPECT: '#4385be', ADMIN_DOCK: '#8b7ec8' };
+const FRESH_COLOR = '#ce5d97';
+const FLEET_COLOR = '#b7b1a4';
+const CLUSTER_COLOR = '#da702c';
 const LEGEND = [
-  ['#FF4D4D', 'Collect'],
+  ['#d14d41', 'Collect'],
   ['#FFB020', 'Service On Site'],
-  ['#38BDF8', 'Inspect'],
-  ['#A78BFA', 'Admin Dock'],
-  ['#94A3B8', 'Bike (fleet view)'],
-  ['#FF2D95', 'Fresh flag ≤1h'],
+  ['#4385be', 'Inspect'],
+  ['#8b7ec8', 'Admin Dock'],
+  ['#b7b1a4', 'Bike (fleet view)'],
+  ['#ce5d97', 'Fresh flag ≤1h'],
 ];
 
 export default function LiveFleetMap({
@@ -148,16 +148,16 @@ export default function LiveFleetMap({
         collectEventsRef.current[String(props.id)] || collectEventsRef.current[props.id];
       const rows = [];
       rows.push(
-        `<div style="font-weight:800;color:${props.dot_color || '#FF4D4D'};font-size:12px;">${props.name || (bike && bike.name) || 'Bike'}</div>`
+        `<div style="font-weight:800;color:${props.dot_color || '#d14d41'};font-size:12px;">${props.name || (bike && bike.name) || 'Bike'}</div>`
       );
       if (flagged) {
         rows.push(
-          `<div style="color:#CBD5E1;font-size:11px;">Flagged by ${flagged.reported_by || '—'} · ${formatWhen(flagged.reported_at)}</div>`
+          `<div style="color:#cecdc3;font-size:11px;">Flagged by ${flagged.reported_by || '—'} · ${formatWhen(flagged.reported_at)}</div>`
         );
       }
       if (bike) {
         const label = bike.location_label || bike.address;
-        if (label) rows.push(`<div style="color:#94A3B8;font-size:11px;">${label}</div>`);
+        if (label) rows.push(`<div style="color:#b7b1a4;font-size:11px;">${label}</div>`);
       }
       if (!popupRef.current) {
         popupRef.current = new maplibregl.Popup({
@@ -398,16 +398,15 @@ export default function LiveFleetMap({
       const el = document.createElement('div');
       el.style.cssText = `
         display: flex; align-items: center; gap: 6px;
-        background: rgba(15, 23, 42, 0.92);
-        border: 2px solid #00E5FF;
+        background: rgba(28, 27, 26, 0.92);
+        border: 2px solid #3aa99f;
         padding: 4px 9px; border-radius: 20px; cursor: pointer;
-        box-shadow: 0 0 10px rgba(0, 229, 255, 0.35);
         backdrop-filter: blur(6px);
         pointer-events: auto;
       `;
       el.innerHTML = `
-        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#00E5FF; box-shadow:0 0 6px #00E5FF;"></span>
-        <span style="font-size:11px; font-weight:800; color:#FFFFFF;">${occupiedPorts}<span style="color:#64748B;">/</span>${totalDocks}</span>
+        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#3aa99f;"></span>
+        <span style="font-size:11px; font-weight:800; color:#FFFFFF;">${occupiedPorts}<span style="color:#6f6e69;">/</span>${totalDocks}</span>
       `;
       el.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -442,14 +441,14 @@ export default function LiveFleetMap({
 
   const pillBtn = (active) => ({
     padding: '4px 10px', borderRadius: '8px',
-    border: `1px solid ${active ? '#D4FF00' : 'rgba(255,255,255,0.2)'}`,
-    background: active ? 'rgba(212,255,0,0.12)' : 'rgba(255,255,255,0.05)',
-    color: active ? '#D4FF00' : '#94A3B8',
+    border: `1px solid ${active ? '#edb449' : 'rgba(206, 205, 195,0.2)'}`,
+    background: active ? 'rgba(237, 180, 73,0.12)' : 'rgba(206, 205, 195,0.05)',
+    color: active ? '#edb449' : '#b7b1a4',
     fontSize: '11px', fontWeight: 700, cursor: 'pointer',
   });
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', background: '#0a0e17' }}>
+    <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', background: '#100f0f' }}>
       <div ref={mapContainerRef} style={{ width: '100%', height: '100%' }} />
       <div style={{
         position: 'absolute',
@@ -469,7 +468,7 @@ export default function LiveFleetMap({
             placeholder="🔎 Search by Bike ID"
             style={{
               width: '100%', boxSizing: 'border-box',
-              background: 'rgba(15, 23, 42, 0.9)', border: '1px solid rgba(255,255,255,0.2)',
+              background: 'rgba(28, 27, 26, 0.9)', border: '1px solid rgba(206, 205, 195,0.2)',
               borderRadius: '10px', padding: '8px 12px', color: '#FFFFFF',
               fontSize: '12px', outline: 'none', backdropFilter: 'blur(12px)',
             }}
@@ -477,7 +476,7 @@ export default function LiveFleetMap({
           {searchMatches.length > 0 && (
             <div style={{
               position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '4px',
-              background: 'rgba(15, 23, 42, 0.97)', border: '1px solid rgba(255,255,255,0.15)',
+              background: 'rgba(28, 27, 26, 0.97)', border: '1px solid rgba(206, 205, 195,0.15)',
               borderRadius: '10px', overflow: 'hidden', zIndex: 40,
               backdropFilter: 'blur(12px)',
             }}>
@@ -486,13 +485,13 @@ export default function LiveFleetMap({
                   key={b.id}
                   onClick={() => focusBike(b)}
                   style={{
-                    padding: '7px 10px', fontSize: '11px', color: '#E2E8F0', cursor: 'pointer',
+                    padding: '7px 10px', fontSize: '11px', color: '#cecdc3', cursor: 'pointer',
                     display: 'flex', justifyContent: 'space-between', gap: '8px',
-                    borderBottom: '1px solid rgba(255,255,255,0.06)',
+                    borderBottom: '1px solid rgba(206, 205, 195,0.06)',
                   }}
                 >
                   <span style={{ fontWeight: 800 }}>{b.name}</span>
-                  <span style={{ color: '#64748B', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span style={{ color: '#6f6e69', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {b.location_label || b.address || `#${b.id}`}
                   </span>
                 </div>
@@ -505,20 +504,20 @@ export default function LiveFleetMap({
           display: 'flex',
           gap: '8px',
           flexWrap: 'wrap',
-          background: 'rgba(15, 23, 42, 0.85)',
+          background: 'rgba(28, 27, 26, 0.85)',
           padding: '8px 12px',
           borderRadius: '12px',
           backdropFilter: 'blur(12px)',
           width: '100%',
           boxSizing: 'border-box',
         }}>
-          <button onClick={fitMapToData} style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #D4FF00', background: 'rgba(212, 255, 0, 0.1)', color: '#D4FF00', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>🎯 FIT ALL</button>
+          <button onClick={fitMapToData} style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid #edb449', background: 'rgba(237, 180, 73, 0.1)', color: '#edb449', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>🎯 FIT ALL</button>
           <button
             onClick={handleRefreshPositions}
             disabled={refreshing || !onRefreshPositions}
             style={{
-              padding: '5px 10px', borderRadius: '8px', border: '1px solid #00E5FF',
-              background: 'rgba(0, 229, 255, 0.1)', color: '#00E5FF', fontSize: '12px', fontWeight: 700,
+              padding: '5px 10px', borderRadius: '8px', border: '1px solid #3aa99f',
+              background: 'rgba(58, 169, 159, 0.1)', color: '#3aa99f', fontSize: '12px', fontWeight: 700,
               cursor: refreshing ? 'wait' : 'pointer', opacity: refreshing ? 0.6 : 1,
             }}
           >
@@ -527,8 +526,8 @@ export default function LiveFleetMap({
           <button
             onClick={() => setFiltersOpen((o) => !o)}
             style={{
-              padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)',
-              background: 'rgba(255,255,255,0.05)', color: '#FFFFFF', fontSize: '12px', fontWeight: 700,
+              padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(206, 205, 195,0.2)',
+              background: 'rgba(206, 205, 195,0.05)', color: '#FFFFFF', fontSize: '12px', fontWeight: 700,
               cursor: 'pointer',
             }}
           >
@@ -546,7 +545,7 @@ export default function LiveFleetMap({
           display: 'flex',
           gap: '8px',
           alignItems: 'center',
-          background: 'rgba(15, 23, 42, 0.85)',
+          background: 'rgba(28, 27, 26, 0.85)',
           padding: '6px 12px',
           borderRadius: '12px',
           backdropFilter: 'blur(12px)',
@@ -573,12 +572,12 @@ export default function LiveFleetMap({
         <div style={{
           display: 'flex',
           gap: '8px',
-          background: 'rgba(15, 23, 42, 0.85)',
+          background: 'rgba(28, 27, 26, 0.85)',
           padding: '6px 12px',
           borderRadius: '12px',
           backdropFilter: 'blur(12px)',
         }}>
-          <span style={{ color: '#94A3B8', fontSize: '11px' }}>
+          <span style={{ color: '#b7b1a4', fontSize: '11px' }}>
             {basemapFailed
               ? 'Basemap unavailable — check connection'
               : mapError
@@ -593,7 +592,7 @@ export default function LiveFleetMap({
 
         {filtersOpen && (
           <div style={{
-            background: 'rgba(15, 23, 42, 0.92)',
+            background: 'rgba(28, 27, 26, 0.92)',
             padding: '10px 12px',
             borderRadius: '12px',
             backdropFilter: 'blur(12px)',
@@ -605,14 +604,14 @@ export default function LiveFleetMap({
           }}>
             {viewMode === 'flagged' ? (
               [
-                ['COLLECT', 'Collect', '#FF4D4D'],
-                ['INSPECT', 'Inspect', '#38BDF8'],
+                ['COLLECT', 'Collect', '#d14d41'],
+                ['INSPECT', 'Inspect', '#4385be'],
                 ['SERVICE_ON_SITE', 'Service On Site', '#FFB020'],
-                ['ADMIN_DOCK', 'Admin Dock', '#A78BFA'],
+                ['ADMIN_DOCK', 'Admin Dock', '#8b7ec8'],
               ].map(([key, label, color]) => (
                 <label key={key} style={{
                   display: 'flex', alignItems: 'center', gap: '8px',
-                  fontSize: '11px', fontWeight: 700, color: '#E2E8F0',
+                  fontSize: '11px', fontWeight: 700, color: '#cecdc3',
                   cursor: 'pointer', userSelect: 'none',
                 }}>
                   <input
@@ -622,22 +621,22 @@ export default function LiveFleetMap({
                   />
                   <span style={{
                     width: '9px', height: '9px', borderRadius: '50%',
-                    background: color, boxShadow: `0 0 6px ${color}`, flexShrink: 0,
+                    background: color, flexShrink: 0,
                   }} />
                   <span style={{ flex: 1 }}>{label}</span>
-                  <span style={{ color: '#94A3B8', fontWeight: 600 }}>{stateCounts[key]}</span>
+                  <span style={{ color: '#b7b1a4', fontWeight: 600 }}>{stateCounts[key]}</span>
                 </label>
               ))
             ) : (
-              <div style={{ fontSize: '10px', color: '#64748B' }}>
+              <div style={{ fontSize: '10px', color: '#6f6e69' }}>
                 State filters apply in Flagged view.
               </div>
             )}
             <label style={{
               display: 'flex', alignItems: 'center', gap: '8px',
-              fontSize: '11px', fontWeight: 700, color: '#E2E8F0',
+              fontSize: '11px', fontWeight: 700, color: '#cecdc3',
               cursor: 'pointer', userSelect: 'none',
-              borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '6px',
+              borderTop: '1px solid rgba(206, 205, 195,0.1)', paddingTop: '6px',
             }}>
               <input
                 type="checkbox"
@@ -645,7 +644,7 @@ export default function LiveFleetMap({
                 onChange={() => setShowStations((s) => !s)}
               />
               <span style={{ flex: 1 }}>Show station docks</span>
-              <span style={{ color: '#94A3B8', fontWeight: 600 }}>{stations.length}</span>
+              <span style={{ color: '#b7b1a4', fontWeight: 600 }}>{stations.length}</span>
             </label>
           </div>
         )}
@@ -658,19 +657,19 @@ export default function LiveFleetMap({
         display: 'flex',
         flexDirection: 'column',
         gap: '6px',
-        background: 'rgba(15, 23, 42, 0.85)',
+        background: 'rgba(28, 27, 26, 0.85)',
         padding: '10px 12px',
         borderRadius: '12px',
         backdropFilter: 'blur(12px)',
         zIndex: 30,
         fontSize: '10px',
-        color: '#CBD5E1',
+        color: '#cecdc3',
       }}>
         {LEGEND.map(([color, label]) => (
           <div key={label} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{
               width: '10px', height: '10px', borderRadius: '50%',
-              background: color, boxShadow: `0 0 6px ${color}`, flexShrink: 0,
+              background: color, flexShrink: 0,
             }} />
             <span>{label}</span>
           </div>

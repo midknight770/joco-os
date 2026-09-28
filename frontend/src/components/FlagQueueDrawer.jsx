@@ -5,12 +5,12 @@ import {
 } from '../utils/geo.js';
 
 const FLAG_META = {
-  COLLECT: { label: 'Collect', color: '#FF4D4D', bg: 'rgba(255,77,77,0.15)' },
+  COLLECT: { label: 'Collect', color: '#d14d41', bg: 'rgba(209, 77, 65,0.15)' },
   SERVICE_ON_SITE: { label: 'Service On Site', color: '#FFB020', bg: 'rgba(255,176,32,0.15)' },
-  INSPECT: { label: 'Inspect', color: '#38BDF8', bg: 'rgba(56,189,248,0.15)' },
-  ADMIN_DOCK: { label: 'Admin Dock', color: '#A78BFA', bg: 'rgba(167,139,250,0.15)' },
+  INSPECT: { label: 'Inspect', color: '#4385be', bg: 'rgba(67, 133, 190,0.15)' },
+  ADMIN_DOCK: { label: 'Admin Dock', color: '#8b7ec8', bg: 'rgba(139, 126, 200,0.15)' },
 };
-const FRESH_COLOR = '#FF2D95';
+const FRESH_COLOR = '#ce5d97';
 
 function ageLabel(iso) {
   const d = parseUtc(iso);
@@ -26,7 +26,7 @@ function FlagBadge({ type }) {
   const meta = FLAG_META[type] || FLAG_META.COLLECT;
   return (
     <span style={{
-      padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: '800',
+      padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: 650,
       backgroundColor: meta.bg, color: meta.color,
     }}>{meta.label}</span>
   );
@@ -46,20 +46,19 @@ function Row({ row, adminDocked, onSelectBike, copiedId, onCopy }) {
 
   return (
     <div style={{
-      borderRadius: '14px', backgroundColor: '#181D24',
+      borderRadius: '14px', backgroundColor: '#282726',
       border: row.is_fresh ? `1px solid ${FRESH_COLOR}` : `1px solid ${meta.color}40`,
       padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px',
-      boxShadow: row.is_fresh ? `0 0 12px ${FRESH_COLOR}55` : 'none',
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-        <span style={{ fontWeight: '800', color: '#FFFFFF', fontSize: '14px' }}>
-          {row.name} <span style={{ color: '#64748B', fontWeight: '600', fontSize: '11px' }}>#{row.bike_id}</span>
+        <span style={{ fontWeight: 650, color: '#FFFFFF', fontSize: '14px' }}>
+          {row.name} <span style={{ color: '#6f6e69', fontWeight: '600', fontSize: '11px' }}>#{row.bike_id}</span>
         </span>
         <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
           {row.is_fresh && (
             <span style={{
-              padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: '800',
-              backgroundColor: 'rgba(255,45,149,0.15)', color: FRESH_COLOR,
+              padding: '2px 8px', borderRadius: '999px', fontSize: '9px', fontWeight: 650,
+              backgroundColor: 'rgba(206, 93, 151,0.15)', color: FRESH_COLOR,
             }}>NEW ≤1h</span>
           )}
           {flags.map((f) => <FlagBadge key={f} type={f} />)}
@@ -67,22 +66,22 @@ function Row({ row, adminDocked, onSelectBike, copiedId, onCopy }) {
         </div>
       </div>
 
-      <div style={{ fontSize: '11px', color: '#8A96A3' }}>
+      <div style={{ fontSize: '11px', color: '#9b9587' }}>
         {row.flagged_at
-          ? <>Flagged by <strong style={{ color: '#E2E8F0' }}>{row.flagged_by || 'unattributed'}</strong> · {formatWhen(row.flagged_at)}{age ? ` · ${age}` : ''}</>
-          : <span style={{ color: '#64748B' }}>Unattributed · no flag time (admin dock)</span>}
+          ? <>Flagged by <strong style={{ color: '#cecdc3' }}>{row.flagged_by || 'unattributed'}</strong> · {formatWhen(row.flagged_at)}{age ? ` · ${age}` : ''}</>
+          : <span style={{ color: '#6f6e69' }}>Unattributed · no flag time (admin dock)</span>}
       </div>
 
-      <div style={{ display: 'flex', gap: '14px', fontSize: '11px', color: '#CBD5E1' }}>
-        <span>🔋 <strong style={{ color: (row.battery_pct ?? 100) < 20 ? '#EF476F' : '#E2E8F0' }}>{row.battery_pct ?? '—'}%</strong></span>
+      <div style={{ display: 'flex', gap: '14px', fontSize: '11px', color: '#cecdc3' }}>
+        <span>🔋 <strong style={{ color: (row.battery_pct ?? 100) < 20 ? '#d14d41' : '#cecdc3' }}>{row.battery_pct ?? '—'}%</strong></span>
         <span>{row.is_online ? '🟢 online' : '⚪ offline'}</span>
-        {row.corroborated && <span style={{ color: '#F59E0B' }}>telemetry agrees</span>}
+        {row.corroborated && <span style={{ color: '#da702c' }}>telemetry agrees</span>}
       </div>
 
       {lat != null && (
         <div style={{
           position: 'relative', borderRadius: '10px', overflow: 'hidden',
-          border: '1px solid rgba(255,255,255,0.08)', lineHeight: 0, backgroundColor: '#0A0D0F',
+          border: '1px solid rgba(206, 205, 195,0.08)', lineHeight: 0, backgroundColor: '#100f0f',
         }}>
           <img
             src={esriSnapshot(lat, lng)}
@@ -94,18 +93,17 @@ function Row({ row, adminDocked, onSelectBike, copiedId, onCopy }) {
             position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%,-50%)',
             width: '10px', height: '10px', borderRadius: '50%',
             backgroundColor: row.is_fresh ? FRESH_COLOR : meta.color, border: '2px solid #FFFFFF',
-            boxShadow: '0 0 8px rgba(0,0,0,0.8)',
           }} />
         </div>
       )}
 
       <div style={{ fontSize: '11px', lineHeight: 1.5 }}>
-        <div style={{ color: '#64748B', fontSize: '10px', textTransform: 'uppercase', fontWeight: 'bold' }}>
+        <div style={{ color: '#6f6e69', fontSize: '10px', textTransform: 'uppercase', fontWeight: 'bold' }}>
           Last known location
         </div>
-        <span style={{ color: '#E2E8F0' }}>{address || 'Address unavailable'}</span>
+        <span style={{ color: '#cecdc3' }}>{address || 'Address unavailable'}</span>
         {lat != null && (
-          <div style={{ color: '#64748B', fontFamily: 'monospace', fontSize: '10px', marginTop: '2px' }}>
+          <div style={{ color: '#6f6e69', fontFamily: 'monospace', fontSize: '10px', marginTop: '2px' }}>
             {lat.toFixed(5)}, {lng.toFixed(5)}
           </div>
         )}
@@ -116,7 +114,7 @@ function Row({ row, adminDocked, onSelectBike, copiedId, onCopy }) {
           onClick={() => onCopy(row.bike_id, copyText)}
           style={{
             flex: 1, minWidth: '120px', padding: '7px', borderRadius: '8px',
-            backgroundColor: '#20262E', border: '1px solid rgba(255,255,255,0.1)',
+            backgroundColor: '#343331', border: '1px solid rgba(206, 205, 195,0.1)',
             color: '#FFFFFF', fontSize: '10px', fontWeight: '700', cursor: 'pointer',
           }}
         >
@@ -128,8 +126,8 @@ function Row({ row, adminDocked, onSelectBike, copiedId, onCopy }) {
           rel="noopener noreferrer"
           style={{
             flex: 1, minWidth: '120px', padding: '7px', borderRadius: '8px', textAlign: 'center',
-            backgroundColor: 'rgba(212,255,0,0.1)', border: '1px solid rgba(212,255,0,0.3)',
-            color: '#D4FF00', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
+            backgroundColor: 'rgba(237, 180, 73,0.1)', border: '1px solid rgba(237, 180, 73,0.3)',
+            color: '#edb449', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
           }}
         >
           📍 Maps
@@ -141,8 +139,8 @@ function Row({ row, adminDocked, onSelectBike, copiedId, onCopy }) {
             rel="noopener noreferrer"
             style={{
               flex: 1, minWidth: '120px', padding: '7px', borderRadius: '8px', textAlign: 'center',
-              backgroundColor: 'rgba(0,229,255,0.1)', border: '1px solid rgba(0,229,255,0.3)',
-              color: '#00E5FF', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
+              backgroundColor: 'rgba(58, 169, 159,0.1)', border: '1px solid rgba(58, 169, 159,0.3)',
+              color: '#3aa99f', fontSize: '10px', fontWeight: '700', textDecoration: 'none',
             }}
           >
             🚶 Street View
@@ -153,8 +151,8 @@ function Row({ row, adminDocked, onSelectBike, copiedId, onCopy }) {
             onClick={() => onSelectBike(row.bike_id)}
             style={{
               flex: 1, minWidth: '120px', padding: '7px', borderRadius: '8px',
-              backgroundColor: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)',
-              color: '#38BDF8', fontSize: '10px', fontWeight: '700', cursor: 'pointer',
+              backgroundColor: 'rgba(67, 133, 190,0.12)', border: '1px solid rgba(67, 133, 190,0.3)',
+              color: '#4385be', fontSize: '10px', fontWeight: '700', cursor: 'pointer',
             }}
           >
             🚲 Telemetry
@@ -193,24 +191,24 @@ export default function FlagQueueDrawer({ isOpen, onClose, queue, onSelectBike }
       justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
     }}>
       <div style={{
-        width: '100%', maxWidth: '580px', backgroundColor: '#12161A',
-        borderLeft: '1px solid rgba(255,255,255,0.1)', padding: '24px',
+        width: '100%', maxWidth: '580px', backgroundColor: '#1c1b1a',
+        borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
         boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
           <div style={{
             display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start',
-            borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '14px',
+            borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px',
           }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>🚩</span>
-                <h2 style={{ fontSize: '16px', fontWeight: '900', color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
                   Flag Queue — support retrieval
                 </h2>
               </div>
-              <p style={{ fontSize: '11px', color: '#8A96A3', margin: '4px 0 0 0' }}>
+              <p style={{ fontSize: '11px', color: '#9b9587', margin: '4px 0 0 0' }}>
                 {summary.total ?? 0} flagged · {attributed.length} attributed
                 ({summary.collect ?? 0} collect · {summary.service_on_site ?? 0} inspect) ·{' '}
                 {adminDocks.length} admin dock
@@ -218,20 +216,20 @@ export default function FlagQueueDrawer({ isOpen, onClose, queue, onSelectBike }
               </p>
             </div>
             <button onClick={onClose} style={{
-              background: '#181D24', border: '1px solid rgba(255,255,255,0.1)',
+              background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
               color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer',
             }}>✕</button>
           </div>
 
           <div>
             <div style={{
-              fontSize: '11px', fontWeight: '800', color: '#F59E0B',
+              fontSize: '11px', fontWeight: 650, color: '#da702c',
               textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px',
             }}>
               Attributed flags · ranked by age + battery
             </div>
             {attributed.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '24px 20px', color: '#8A96A3', fontSize: '12px' }}>
+              <div style={{ textAlign: 'center', padding: '24px 20px', color: '#9b9587', fontSize: '12px' }}>
                 No open attributed flags.
               </div>
             ) : attributed.map((row) => (
@@ -249,14 +247,14 @@ export default function FlagQueueDrawer({ isOpen, onClose, queue, onSelectBike }
 
           <div>
             <div style={{
-              fontSize: '11px', fontWeight: '800', color: '#A78BFA',
+              fontSize: '11px', fontWeight: 650, color: '#8b7ec8',
               textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px',
               marginTop: '8px',
             }}>
               Admin Docks · unattributed · ranked by battery
             </div>
             {adminDocks.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '24px 20px', color: '#8A96A3', fontSize: '12px' }}>
+              <div style={{ textAlign: 'center', padding: '24px 20px', color: '#9b9587', fontSize: '12px' }}>
                 No admin-docked bikes.
               </div>
             ) : adminDocks.map((row) => (
@@ -275,7 +273,7 @@ export default function FlagQueueDrawer({ isOpen, onClose, queue, onSelectBike }
 
         <button onClick={onClose} style={{
           width: '100%', marginTop: '16px', padding: '12px', borderRadius: '12px',
-          backgroundColor: '#D4FF00', color: '#000000', fontWeight: '800',
+          backgroundColor: '#edb449', color: '#000000', fontWeight: 650,
           fontSize: '12px', border: 'none', cursor: 'pointer',
         }}>
           Close
