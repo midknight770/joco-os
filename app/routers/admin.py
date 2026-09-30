@@ -4,6 +4,7 @@ full-sync trigger, and local recompute helpers."""
 import asyncio
 import logging
 from datetime import datetime
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -89,9 +90,18 @@ async def sync_bike_history(bike_id: int, days_back: int = 1, db: AsyncSession =
 
 
 @router.post("/sync-all-histories")
-async def sync_all_histories(days_back: int = 1, db: AsyncSession = Depends(get_db)):
-    result = await LegacyFleetSyncer.sync_all_rental_histories(db, days_back)
+async def sync_all_histories(
+    days_back: int = 1,
+    max_bikes: Optional[int] = None,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await LegacyFleetSyncer.sync_all_rental_histories(db, days_back, max_bikes)
     return result
+
+
+@router.post("/reconcile-rentals")
+async def reconcile_rentals(db: AsyncSession = Depends(get_db)):
+    return await LegacyFleetSyncer.reconcile_active_rentals(db)
 
 
 @router.post("/force-vehicle-sync")

@@ -17,6 +17,12 @@ from app.models import (
 )
 from app.database import AsyncSessionLocal, engine, DB_WRITE_LOCK
 from app.config import settings
+from app.constants import (
+    ATTENTION_SERVICE_STATES,
+    FLAGGED_SERVICE_STATES,
+    RENTABLE_DOCK_STATES,
+    RETRIEVE_SERVICE_STATES,
+)
 from app.services.reconciler import reconcile_bike
 
 logger = logging.getLogger("joco.legacy_syncer")
@@ -207,6 +213,10 @@ class LegacyFleetSyncer:
         """Full reconciliation sweep so nothing drifts. Runs on an hourly cadence."""
         logger.info("🧭 FULL sync: all vehicles, event stream catch-up, track pruning...")
         await cls._sync_all_vehicles(db)
+        try:
+            await cls.reconcile_active_rentals(db)
+        except Exception as e:
+            logger.warning(f"Rental reconcile skipped: {e}")
         await cls.sync_event_stream(db, broadcast_callback=broadcast_callback)
         await cls.sync_station_details_sweep(db)
         await cls.sync_flag_events_sweep(db)
@@ -217,7 +227,7 @@ class LegacyFleetSyncer:
         await cls.reclaim_space()
         try:
             from app.services.audit import AuditEngine
-            await AuditEngine.run(db, scope="ALL", bike_limit=90)
+            await AuditEngine.run(db, scope="ALL")
             await AuditEngine.prune_findings(db, days=7)
         except Exception as e:
             logger.warning(f"Audit skipped: {e}")
@@ -970,6 +980,69 @@ class LegacyFleetSyncer:
         return {"synced": total, "bikes": len(bike_ids)}
 
     @classmethod
+    async def reconcile_active_rentals(cls, db: AsyncSession, grace_minutes: int = 20) -> Dict:
+        """Close local ACTIVE rentals that legacy no longer reports as active.
+
+        The delta/detail syncs only see rentals inside their recency window, so a
+        trip that closed a while ago can linger as ACTIVE forever. Ask legacy for
+        its authoritative active set (one cursor sweep) and close the difference,
+        with a grace window so brand-new trips aren't raced."""
+        url = f"{LegacyConfig.BASE}/dashboard/rentals"
+        active_ids = set()
+        cursor = None
+        pages = 0
+        while pages < 80:
+            params = {
+                "size": getattr(settings, "RENTAL_SYNC_PAGE_SIZE", 100),
+                "sort": "updatedAt,desc",
+                "branchId": 1,
+                "status": "ACTIVE",
+                "skipCount": "true",
+            }
+            if cursor:
+                params["cursor"] = cursor
+            resp = await request_with_auth_retry("GET", url, params=params)
+            if resp.status_code != 200:
+                logger.warning(f"Reconcile: legacy active list failed ({resp.status_code})")
+                break
+            body = resp.json()
+            data = body.get("data") or []
+            for row in data:
+                if row.get("id") is not None:
+                    active_ids.add(int(row["id"]))
+            if not body.get("hasMore"):
+                break
+            cursor = body.get("nextCursor")
+            if not cursor:
+                break
+            pages += 1
+
+        local_active = (
+            await db.execute(select(Rental).where(Rental.status == "ACTIVE"))
+        ).scalars().all()
+        cutoff = datetime.utcnow() - timedelta(minutes=grace_minutes)
+        closed = 0
+        for rental in local_active:
+            if rental.id in active_ids:
+                continue
+            if rental.started_at is not None and rental.started_at > cutoff:
+                continue
+            rental.status = "COMPLETED"
+            rental.synced_at = datetime.utcnow()
+            closed += 1
+        if closed:
+            await db.commit()
+        logger.info(
+            f"🧮 Rental reconcile: legacy active {len(active_ids)}, "
+            f"local active {len(local_active)}, closed {closed}"
+        )
+        return {
+            "legacy_active": len(active_ids),
+            "local_active": len(local_active),
+            "closed": closed,
+        }
+
+    @classmethod
     async def sync_vehicle_rentals(
         cls,
         db: AsyncSession,
@@ -1419,10 +1492,10 @@ class LegacyFleetSyncer:
             .where(
                 or_(
                     Bike.is_in_rental == True,  # noqa: E712
-                    Bike.service_state_code.in_(["COLLECT", "INSPECT", "LOST"]),
-                    Bike.legacy_service_state_code.in_(["COLLECT", "INSPECT", "LOST"]),
+                    Bike.service_state_code.in_(tuple(RETRIEVE_SERVICE_STATES)),
+                    Bike.legacy_service_state_code.in_(tuple(RETRIEVE_SERVICE_STATES)),
                     Bike.dock_status.is_(None),
-                    ~Bike.dock_status.in_(("DOCKED", "DOCKED_UNASSIGNED")),
+                    ~Bike.dock_status.in_(tuple(RENTABLE_DOCK_STATES)),
                 )
             )
             # Stalest first: a bike we have never heard from, then the oldest
@@ -1606,8 +1679,8 @@ class LegacyFleetSyncer:
         bikes = (await db.execute(select(Bike))).scalars().all()
         flagged = [
             b for b in bikes
-            if (b.service_state_code or "").upper() in ("COLLECT", "SERVICE_ON_SITE", "INSPECT")
-            or (b.legacy_service_state_code or "").upper() in ("COLLECT", "SERVICE_ON_SITE", "INSPECT")
+            if (b.service_state_code or "").upper() in ATTENTION_SERVICE_STATES
+            or (b.legacy_service_state_code or "").upper() in ATTENTION_SERVICE_STATES
         ]
         if not flagged:
             return {"refreshed": 0, "slice": 0}
@@ -1932,19 +2005,75 @@ class LegacyFleetSyncer:
             return {"synced": 0, "skipped": 0, "error": str(e)}
 
     @classmethod
-    async def sync_all_rental_histories(cls, db: AsyncSession, days_back: int = 1, batch_size: int = 50) -> Dict:
-        result = await db.execute(select(Bike.id))
-        bike_ids = result.scalars().all()
+    async def sync_all_rental_histories(
+        cls, db: AsyncSession, days_back: int = 1, max_bikes: Optional[int] = None
+    ) -> Dict:
+        """Bounded repair sweep — refresh rental-history events for recent or
+        flagged bikes only.
+
+        This is a manual repair tool (exposed at POST /admin/sync-all-histories).
+        It used to iterate every bike in the fleet (~2k sequential legacy calls)
+        which can never finish before the next run and hammers the provider. The
+        global event stream already covers history continuously, so this only
+        needs to touch bikes that are recently active or currently flagged.
+        """
+        active_days = max(1, int(getattr(settings, "RENTAL_HISTORY_SYNC_ACTIVE_DAYS", 3)))
+        if max_bikes is None:
+            max_bikes = max(1, int(getattr(settings, "RENTAL_HISTORY_SYNC_MAX_BIKES", 200)))
+        max_bikes = max(1, int(max_bikes))
+        cutoff = datetime.utcnow() - timedelta(days=active_days)
+        flagged_states = FLAGGED_SERVICE_STATES
+
+        rows = (await db.execute(
+            select(
+                Bike.id, Bike.updated_at, Bike.last_moved_at, Bike.last_online,
+                Bike.service_state_code, Bike.legacy_service_state_code,
+            )
+        )).all()
+
+        def _stamps(r):
+            return [r.updated_at, r.last_moved_at, r.last_online]
+
+        def _is_flagged(r):
+            return (
+                (r.service_state_code or "").upper() in flagged_states
+                or (r.legacy_service_state_code or "").upper() in flagged_states
+            )
+
+        def _is_recent(r):
+            return any(s is not None and s >= cutoff for s in _stamps(r))
+
+        def _recency(r):
+            vals = [s for s in _stamps(r) if s is not None]
+            return max(vals).timestamp() if vals else 0.0
+
+        scoped = [r for r in rows if _is_flagged(r) or _is_recent(r)]
+        scoped.sort(key=lambda r: (not _is_flagged(r), -_recency(r)))
+        targets = scoped[:max_bikes]
+
         total_events = 0
         errors = []
-        logger.info(f"🔄 Syncing rental histories for {len(bike_ids)} bikes...")
-        for i, bike_id in enumerate(bike_ids):
-            res = await cls.sync_rental_history(db, bike_id, days_back)
-            if res.get("error"):
-                errors.append({"bike_id": bike_id, "error": res["error"]})
-            total_events += res.get("synced", 0)
-        logger.info(f"✅ Completed: {total_events} events")
-        return {"total_bikes": len(bike_ids), "synced_events": total_events, "errors": errors}
+        logger.info(
+            f"🔄 Rental-history sweep: {len(targets)}/{len(rows)} bikes "
+            f"(recent<={active_days}d or flagged, cap {max_bikes})"
+        )
+        for row in targets:
+            try:
+                res = await cls.sync_rental_history(db, row.id, days_back)
+                if res.get("error"):
+                    errors.append({"bike_id": row.id, "error": res["error"]})
+                total_events += res.get("synced", 0)
+            except Exception as e:
+                errors.append({"bike_id": row.id, "error": str(e)})
+        logger.info(f"✅ Rental-history sweep completed: {total_events} events")
+        return {
+            "fleet_size": len(rows),
+            "scoped_bikes": len(targets),
+            "active_days": active_days,
+            "max_bikes": max_bikes,
+            "synced_events": total_events,
+            "errors": errors,
+        }
 
 
 # ============================================================

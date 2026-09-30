@@ -1,6 +1,7 @@
 # app/routers/audit.py
 """Drift-audit endpoints: summary, findings, on-demand run and per-bike audit."""
 import logging
+import math
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.models import AuditFinding, AuditRun, Bike, SyncState
 from app.services.audit import AuditEngine
@@ -65,9 +67,34 @@ async def _mirror_slo(db: AsyncSession) -> dict:
     }
 
 
+async def _fleet_pass_slo(db: AsyncSession) -> dict:
+    """Bound on how long one full-fleet drift pass takes, plus last completion.
+
+    The audit walks bikes by cursor `bikes_per_run` at a time on the full-sync
+    cadence, so a complete pass costs `runs_per_pass` runs. This is the
+    "≤ target hours behind" guarantee for the audit itself."""
+    fleet = int((await db.execute(select(func.count(Bike.id)))).scalar() or 0)
+    bikes_per_run = await AuditEngine.bounded_bike_limit(db)
+    interval_min = max(1, int(getattr(settings, "FULL_SYNC_INTERVAL_MINUTES", 60)))
+    target_hours = max(1, int(getattr(settings, "AUDIT_FLEET_PASS_TARGET_HOURS", 6)))
+    runs_per_pass = math.ceil(fleet / bikes_per_run) if bikes_per_run else 0
+    est_hours = round(runs_per_pass * interval_min / 60.0, 1)
+    last = await db.get(SyncState, "audit_last_full_pass_at")
+    return {
+        "fleet": fleet,
+        "bikes_per_run": bikes_per_run,
+        "runs_per_pass": runs_per_pass,
+        "target_hours": target_hours,
+        "estimated_pass_hours": est_hours,
+        "meeting_target": bool(fleet and est_hours <= target_hours),
+        "last_full_pass_at": last.value if last and last.value else None,
+    }
+
+
 @router.get("/api/v1/audit/summary", status_code=status.HTTP_200_OK, tags=["Audit"])
 async def get_audit_summary(db: AsyncSession = Depends(get_db)):
     slo = await _mirror_slo(db)
+    fleet_pass = await _fleet_pass_slo(db)
     run = (await db.execute(
         select(AuditRun)
         .where(AuditRun.finished_at.isnot(None))
@@ -75,7 +102,7 @@ async def get_audit_summary(db: AsyncSession = Depends(get_db)):
         .limit(1)
     )).scalar_one_or_none()
     if not run:
-        return {"has_run": False, "slo": slo}
+        return {"has_run": False, "slo": slo, "fleet_pass": fleet_pass}
     drift_rows = (await db.execute(
         select(AuditFinding)
         .where(AuditFinding.classification == "DRIFT")
@@ -86,6 +113,7 @@ async def get_audit_summary(db: AsyncSession = Depends(get_db)):
     return {
         "has_run": True,
         "slo": slo,
+        "fleet_pass": fleet_pass,
         "run_id": run.id,
         "scope": run.scope,
         "finished_at": run.finished_at.isoformat() if run.finished_at else None,

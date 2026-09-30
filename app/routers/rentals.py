@@ -18,10 +18,81 @@ from app.services.api_shared import (
     serialize_rental as _serialize_rental,
 )
 from app.services.legacy_syncer import LegacyFleetSyncer
+from app.services.legacy_syncer import (
+    LegacyConfig,
+    request_with_auth_retry,
+)
 
 logger = logging.getLogger("joco.rentals")
 
 router = APIRouter(tags=["Rentals"])
+
+
+def _extract_total(body):
+    """Pull the aggregate count out of legacy's `{total: N}` response."""
+    if not isinstance(body, dict):
+        return None
+    for key in ("total", "totalElements", "totalCount", "count", "totalRecords"):
+        value = body.get(key)
+        if isinstance(value, int):
+            return value
+    page = body.get("page")
+    if isinstance(page, dict):
+        for key in ("totalElements", "total", "totalCount"):
+            value = page.get(key)
+            if isinstance(value, int):
+                return value
+    return _extract_total(body.get("data"))
+
+
+@router.get("/api/v1/legacy/counts", status_code=status.HTTP_200_OK, tags=["Legacy"])
+async def get_legacy_counts(refresh: bool = False, db: AsyncSession = Depends(get_db)):
+    """Authoritative aggregate counts from legacy — one cheap call each.
+
+    The mirror stays the fast default; `refresh=true` reconciles it against
+    legacy (read-only GET `/dashboard/*/count`) and returns both so drift is
+    visible."""
+    cache_key = "legacy-counts"
+    if not refresh:
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cached
+
+    mirror_bikes = int((await db.execute(select(func.count()).select_from(Bike))).scalar() or 0)
+    mirror_active = int((
+        await db.execute(
+            select(func.count()).select_from(Rental).where(Rental.status == "ACTIVE")
+        )
+    ).scalar() or 0)
+
+    async def _legacy_count(path, params):
+        try:
+            resp = await request_with_auth_retry("GET", f"{LegacyConfig.BASE}{path}", params=params)
+            if resp.status_code == 200:
+                return _extract_total(resp.json())
+        except Exception as e:
+            logger.warning(f"legacy count {path} failed: {e}")
+        return None
+
+    legacy_bikes = await _legacy_count("/dashboard/vehicles/count", {"branchId": 1})
+    legacy_active = await _legacy_count(
+        "/dashboard/rentals/count", {"branchId": 1, "status": "ACTIVE"}
+    )
+
+    def _pair(legacy, mirror):
+        return {
+            "legacy": legacy,
+            "mirror": mirror,
+            "value": legacy if legacy is not None else mirror,
+            "drift": (mirror - legacy) if legacy is not None else None,
+            "source": "legacy" if legacy is not None else "mirror",
+        }
+
+    return _cache_set(cache_key, {
+        "vehicles": _pair(legacy_bikes, mirror_bikes),
+        "active_rentals": _pair(legacy_active, mirror_active),
+        "generated_at": datetime.utcnow().isoformat(),
+    })
 
 
 @router.get("/api/v1/rentals/active", status_code=status.HTTP_200_OK, tags=["Rentals"])
@@ -33,22 +104,28 @@ async def get_active_rentals(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/api/v1/rentals/feed", status_code=status.HTTP_200_OK, tags=["Rentals"])
-async def get_rentals_feed(limit: int = 50, db: AsyncSession = Depends(get_db)):
+async def get_rentals_feed(
+    limit: int = 50, status: Optional[str] = None, db: AsyncSession = Depends(get_db)
+):
     """The latest rentals as they happen: ACTIVE first, then newest starts.
-    Enriched with bike name, customer name/email, and a live duration for
-    active trips — the supervisor's real-time rentals feed."""
+
+    `status` filters server-side to one legacy lifecycle state (ACTIVE,
+    COMPLETED, RESERVED, RESERVATION_EXPIRED, RESERVATION_CANCELLED, FAILED,
+    CANCELLED). The response always carries a `status_counts` breakdown so the
+    cockpit can show every state."""
     limit = min(max(limit, 1), 200)
-    cache_key = f"rentals-feed:{limit}"
+    status = status.upper() if status and status.upper() != "ALL" else None
+    cache_key = f"rentals-feed:{limit}:{status or 'all'}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
-    result = await db.execute(
-        select(Rental)
-        .order_by(desc(Rental.status == "ACTIVE"), desc(Rental.started_at))
-        .limit(limit)
-    )
-    rentals = result.scalars().all()
+    stmt = select(Rental)
+    if status:
+        stmt = stmt.where(Rental.status == status).order_by(desc(Rental.started_at)).limit(limit)
+    else:
+        stmt = stmt.order_by(desc(Rental.status == "ACTIVE"), desc(Rental.started_at)).limit(limit)
+    rentals = (await db.execute(stmt)).scalars().all()
 
     bike_ids = {r.bike_id for r in rentals if r.bike_id}
     cust_ids = {r.customer_id for r in rentals if r.customer_id}
@@ -65,11 +142,12 @@ async def get_rentals_feed(limit: int = 50, db: AsyncSession = Depends(get_db)):
             (await db.execute(select(Customer).where(Customer.id.in_(list(cust_ids))))).scalars().all()
         }
 
-    true_active = (
-        await db.execute(
-            select(func.count()).select_from(Rental).where(Rental.status == "ACTIVE")
-        )
-    ).scalar() or 0
+    counts_rows = (await db.execute(
+        select(Rental.status, func.count()).group_by(Rental.status)
+    )).all()
+    status_counts = {(s or "UNKNOWN"): int(c) for s, c in counts_rows}
+    true_active = status_counts.get("ACTIVE", 0)
+
     now = datetime.utcnow()
     items = []
     for r in rentals:
@@ -92,6 +170,8 @@ async def get_rentals_feed(limit: int = 50, db: AsyncSession = Depends(get_db)):
     return _cache_set(cache_key, {
         "active_count": true_active,
         "page_active_count": sum(1 for r in rentals if r.status == "ACTIVE"),
+        "status_counts": status_counts,
+        "status_filter": status or "ALL",
         "generated_at": now.isoformat(),
         "items": items,
     })

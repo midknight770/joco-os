@@ -17,6 +17,7 @@ from app.models import (
     Bike, Station, StationPort, Rental,
     AuditRun, AuditFinding, SyncState,
 )
+from app.config import settings
 from app.services.legacy_syncer import request_with_auth_retry, LegacyConfig, normalize_port_id
 
 logger = logging.getLogger("joco.audit")
@@ -254,7 +255,9 @@ class AuditEngine:
         return {"checked": checked, "findings": findings}
 
     @classmethod
-    async def run(cls, db: AsyncSession, scope: str = "ALL", bike_limit: int = 40) -> Dict:
+    async def run(cls, db: AsyncSession, scope: str = "ALL", bike_limit: Optional[int] = None) -> Dict:
+        if bike_limit is None:
+            bike_limit = await cls.bounded_bike_limit(db)
         run = AuditRun(scope=scope)
         db.add(run)
         await db.commit()
@@ -272,6 +275,8 @@ class AuditEngine:
             if not bikes:
                 cursor = 0
                 bikes = (await db.execute(select(Bike).order_by(Bike.id).limit(bike_limit))).scalars().all()
+                if bikes:
+                    await cls._set_state(db, "audit_last_full_pass_at", datetime.utcnow().isoformat())
             for bike in bikes:
                 res = await cls.audit_bike(db, bike)
                 checked += res.get("checked", 0)
@@ -319,6 +324,33 @@ class AuditEngine:
             "run_id": run.id, "checked": checked, "matches": run.matches,
             "stale": run.stale, "drift": run.drift, "intentional": run.intentional,
         }
+
+    @classmethod
+    async def bounded_bike_limit(cls, db: AsyncSession) -> int:
+        """Bikes to audit per run so one full fleet pass fits the target window.
+
+        The audit walks the fleet by cursor, so a pass costs
+        ceil(fleet / bike_limit) runs. Sized against the full-sync cadence and
+        capped so a single run can never fan out to the whole fleet at once.
+        """
+        fleet = int((await db.execute(select(func.count(Bike.id)))).scalar() or 0)
+        target_hours = max(1, int(getattr(settings, "AUDIT_FLEET_PASS_TARGET_HOURS", 6)))
+        interval_min = max(1, int(getattr(settings, "FULL_SYNC_INTERVAL_MINUTES", 60)))
+        runs_in_target = max(1, (target_hours * 60) // interval_min)
+        cap = max(1, int(getattr(settings, "AUDIT_BIKES_PER_RUN_MAX", 300)))
+        if fleet <= 0:
+            return cap
+        return max(1, min(cap, math.ceil(fleet / runs_in_target)))
+
+    @classmethod
+    async def _set_state(cls, db: AsyncSession, key: str, value: str):
+        row = await db.get(SyncState, key)
+        if not row:
+            row = SyncState(key=key)
+            db.add(row)
+        row.value = value
+        row.updated_at = datetime.utcnow()
+        await db.commit()
 
     @classmethod
     async def _get_cursor(cls, db: AsyncSession) -> int:
