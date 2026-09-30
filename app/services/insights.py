@@ -26,10 +26,15 @@ from app.models import (
     Bike, BikeInsight, FlagSla, FleetEvent, MaintenanceTicket, Rental, Station,
     StationForecast, StationPort, TripReportRow,
 )
+from app.constants import (
+    ATTENTION_SERVICE_STATES,
+    DockStatus,
+    RENTABLE_DOCK_STATES,
+)
 
 logger = logging.getLogger("joco.insights")
 
-FLAG_STATES = {"COLLECT", "SERVICE_ON_SITE", "INSPECT"}
+FLAG_STATES = set(ATTENTION_SERVICE_STATES)
 # Pillar 2 — SLA windows per flag type (minutes).
 FLAG_SLA_MINUTES = {
     "COLLECT": 24 * 60,
@@ -100,8 +105,8 @@ async def compute_bike_insights(db: AsyncSession) -> Dict:
         elif legacy in FLAG_STATES:
             flag = legacy
 
-        admin_docked = (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED"
-        docked = b.dock_status in ("DOCKED", "DOCKED_UNASSIGNED")
+        admin_docked = (b.legacy_dock_status or "").upper() == DockStatus.ADMIN_DOCKED.value
+        docked = b.dock_status in RENTABLE_DOCK_STATES
         gps_age_h = _age_hours(b.updated_at, now)
         online_age_h = _age_hours(b.last_online, now)
         moved_age_h = _age_hours(b.last_moved_at, now) or _age_hours(b.updated_at, now)
@@ -257,7 +262,7 @@ async def compute_flag_sla(db: AsyncSession) -> Dict:
             flag = local
         elif legacy in FLAG_STATES:
             flag = legacy
-        if flag is None and (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED":
+        if flag is None and (b.legacy_dock_status or "").upper() == DockStatus.ADMIN_DOCKED.value:
             flag = "ADMIN_DOCK"
         if flag:
             flag_bikes.append((b, flag))

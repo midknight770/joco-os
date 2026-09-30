@@ -2,7 +2,8 @@ import os
 import sqlite3
 import time
 
-DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "joco_fleet.db")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB = os.path.join(ROOT, "joco_fleet.db")
 
 
 def size_mb():

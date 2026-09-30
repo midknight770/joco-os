@@ -13,6 +13,15 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.constants import (
+    ATTENTION_SERVICE_STATES,
+    DockStatus,
+    FLAG_LABELS as DOMAIN_FLAG_LABELS,
+    LOW_BATTERY_PCT,
+    RENTABLE_DOCK_STATES,
+    RETRIEVE_SERVICE_STATES,
+    ServiceState,
+)
 from app.models import Bike, FleetEvent, Station, StationPort, TripReportRow
 from app.services.api_shared import (
     broadcast_event,
@@ -58,7 +67,7 @@ async def get_misplaced_bikes(db: AsyncSession = Depends(get_db)):
 
     misplaced_list = []
     for b in bikes:
-        if (b.legacy_dock_status or "").upper() != "ADMIN_DOCKED":
+        if (b.legacy_dock_status or "").upper() != DockStatus.ADMIN_DOCKED.value:
             continue
         classification = SpatialIntelligenceEngine.classify_bike_position(
             bike_name=b.name,
@@ -179,21 +188,12 @@ _STATE_CHANGE_RE = re.compile(
     r"updated service state of .*?\sfrom\s(.+?)\sto\s(.+?)\s*$", re.IGNORECASE
 )
 
-RETRIEVE_STATES = ("COLLECT", "INSPECT", "LOST")
+RETRIEVE_STATES = tuple(sorted(RETRIEVE_SERVICE_STATES))
 
 # Support-set service states that constitute an open retrieval flag.
 # Collect / Service On Site / Inspect are three distinct support workflows.
-FLAG_TARGET_STATES = {
-    "COLLECT": "Collect",
-    "SERVICE_ON_SITE": "Service On Site",
-    "INSPECT": "Inspect",
-}
-FLAG_LABELS = {
-    "COLLECT": "Collect",
-    "SERVICE_ON_SITE": "Service On Site",
-    "INSPECT": "Inspect",
-    "ADMIN_DOCK": "Admin Dock",
-}
+FLAG_TARGET_STATES = {state: DOMAIN_FLAG_LABELS[state] for state in ATTENTION_SERVICE_STATES}
+FLAG_LABELS = dict(DOMAIN_FLAG_LABELS)
 FLAG_FRESH_HOURS = 1
 FLAG_URGENCY_AGE_WEIGHT = 0.6
 FLAG_URGENCY_BATTERY_WEIGHT = 0.4
@@ -308,16 +308,16 @@ async def get_flag_queue(
     }
 
     def coords_for(b):
-        if b.dock_status in ("DOCKED", "DOCKED_UNASSIGNED") and b.station_id in station_coords:
+        if b.dock_status in RENTABLE_DOCK_STATES and b.station_id in station_coords:
             return station_coords[b.station_id]
         if b.last_lat is not None and b.last_lng is not None:
             return (float(b.last_lat), float(b.last_lng))
         return (None, None)
 
     def location_for(b):
-        if b.dock_status == "DOCKED" and b.station_id:
+        if b.dock_status == DockStatus.DOCKED.value and b.station_id:
             return f"Station #{b.station_id}"
-        if (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED":
+        if (b.legacy_dock_status or "").upper() == DockStatus.ADMIN_DOCKED.value:
             return f"Admin docked · Station #{b.station_id}" if b.station_id else "Admin docked (no station)"
         if b.address:
             return b.address
@@ -329,15 +329,12 @@ async def get_flag_queue(
         local = (b.service_state_code or "").upper()
         legacy = (b.legacy_service_state_code or "").upper()
         states = []
-        if local == "COLLECT" or legacy == "COLLECT":
-            states.append("COLLECT")
-        if local == "SERVICE_ON_SITE" or legacy == "SERVICE_ON_SITE":
-            states.append("SERVICE_ON_SITE")
-        if local == "INSPECT" or legacy == "INSPECT":
-            states.append("INSPECT")
+        for state in (ServiceState.COLLECT.value, ServiceState.SERVICE_ON_SITE.value, ServiceState.INSPECT.value):
+            if local == state or legacy == state:
+                states.append(state)
         if states:
             service_flags[b.id] = states
-        if (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED":
+        if (b.legacy_dock_status or "").upper() == DockStatus.ADMIN_DOCKED.value:
             admin_docks.append(b)
 
     event_meta = {}
@@ -404,7 +401,7 @@ async def get_flag_queue(
         flagged_at = primary_meta.get("flagged_at")
         batt = b.battery_pct if b.battery_pct is not None else None
         lat, lng = coords_for(b)
-        low_batt = batt is not None and batt < 20
+        low_batt = batt is not None and batt < LOW_BATTERY_PCT
         offline = b.is_online is False
         attributed.append({
             "bike_id": b.id,
@@ -462,7 +459,7 @@ async def get_flag_queue(
             "coordinates": {"lat": lat, "lng": lng} if lat is not None else None,
             "flagged_by": None,
             "flagged_at": None,
-            "corroborated": bool((batt is not None and batt < 20) or b.is_online is False),
+            "corroborated": bool((batt is not None and batt < LOW_BATTERY_PCT) or b.is_online is False),
         })
     admin_out.sort(key=lambda x: (x["battery_pct"] if x["battery_pct"] is not None else 100))
 
@@ -517,11 +514,11 @@ async def refresh_flag_positions(db: AsyncSession = Depends(get_db)):
         return (
             local in FLAG_TARGET_STATES
             or legacy in FLAG_TARGET_STATES
-            or (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED"
+            or (b.legacy_dock_status or "").upper() == DockStatus.ADMIN_DOCKED.value
         )
 
     flagged = [b for b in bikes if _flagged(b)]
-    undocked = [b for b in flagged if b.dock_status not in ("DOCKED", "DOCKED_UNASSIGNED")]
+    undocked = [b for b in flagged if b.dock_status not in RENTABLE_DOCK_STATES]
     undocked.sort(key=lambda b: b.updated_at or datetime.min)  # stalest first
     targets = undocked[:FLAG_POSITION_REFRESH_MAX_BIKES]
 

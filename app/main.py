@@ -19,7 +19,9 @@ import math
 import re
 import time
 
-logging.basicConfig(level=logging.INFO)
+from app.observability import RequestLogMiddleware, configure_logging  # noqa: E402
+
+configure_logging()
 
 from app.services.station_payloads import (  # noqa: E402
     build_bike_index as _build_bike_index,
@@ -53,6 +55,8 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["*"],
 )
+
+app.add_middleware(RequestLogMiddleware)
 
 from app.database import get_db, engine, init_db, AsyncSessionLocal
 from app.config import settings

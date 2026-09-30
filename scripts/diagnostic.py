@@ -4,6 +4,9 @@ import asyncio
 import json
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 # Color formatting for terminal
 GREEN = "\033[92m"
 RED = "\033[91m"

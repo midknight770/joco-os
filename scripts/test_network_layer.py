@@ -2,7 +2,14 @@ import asyncio
 import httpx
 import sqlite3
 from datetime import datetime
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from app.config import settings
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 GREEN = "\033[92m"
 RED = "\033[91m"
@@ -76,7 +83,7 @@ async def test_network():
     # 3. Check SQLite Database Write Freshness
     print(f"\n{BOLD}3. Checking joco_fleet.db Write Activity...{RESET}")
     try:
-        conn = sqlite3.connect("joco_fleet.db")
+        conn = sqlite3.connect(os.path.join(ROOT, "joco_fleet.db"))
         cursor = conn.cursor()
         
         row = cursor.execute("SELECT max(updated_at), count(*) FROM bikes").fetchone()

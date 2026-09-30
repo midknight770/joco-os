@@ -8,8 +8,12 @@ Prioritized so an agent can pick up work. Update as items land.
   dev bypass. Add real RBAC (admin / supervisor / associate) via `require_role`.
 - [ ] **Postgres + Alembic.** Replace SQLite with Postgres (asyncpg) and manage
   schema with migrations. Partition `fleet_events` by time. See `DECISIONS.md` D2/D13.
-- [ ] **Tests.** There are none. Add pytest: unit tests for `compute_is_available`,
-  the parser, optimizer, and audit classification; async fixtures for DB.
+- [x] **Tests.** pytest wired via `pytest.ini` (safe `testpaths`, destructive
+  harnesses excluded). Unit coverage for `compute_is_available`/`reconcile_bike`,
+  the Slack parser, spatial classification, audit classification, and optimizer
+  spatial helpers; DB-backed integration suites for the routers (trail, ops,
+  rentals, detail sweep, observability) and the leg-based dispatch manifest.
+  Async DB fixtures live in `tests/integration/conftest.py`.
 - [ ] **Capture `iotBatteryPct` and live position.** The bulk feed omits them;
   either refresh via `/vehicles/{id}` for a bounded set, or accept them as
   detail-only and document it.
@@ -34,9 +38,9 @@ Prioritized so an agent can pick up work. Update as items land.
 
 ## Housekeeping
 
-- [ ] Reconcile or remove the loose root scripts (`sync_now.py`,
-  `refresh_and_sync.py`, `migrate_and_sync.py`, `fix_and_sync.py`,
-  `diagnostic.py`, `audit_db.py`) — they duplicate `LegacyFleetSyncer`.
+- [x] Reconcile the loose root scripts: consolidated into `scripts/` with
+  `scripts/joco.py` as the canonical CLI (`sync`, `vacuum`, `audit`, `selfcheck`,
+  `init-db`). The superseded sync reimplementations now live in `scripts/archive/`.
 - [ ] Remove unused `LLM_*` config and any other dead settings.
 - [ ] `docker-compose.yml` (PostGIS) is unused — wire it or delete it.
 - [ ] One-time `VACUUM` already done; ensure `auto_vacuum=INCREMENTAL` persists.

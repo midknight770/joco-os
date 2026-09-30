@@ -5,6 +5,14 @@ from pydantic import BaseModel
 from sqlalchemy.future import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Bike, Station
+from app.constants import (
+    BROKEN_SERVICE_STATES,
+    DEFAULT_MAX_LEGS,
+    DEFAULT_VEHICLE_CAPACITY,
+    LOW_BATTERY_PCT,
+    DockStatus,
+    ServiceState,
+)
 
 logger = logging.getLogger("joco.optimizer")
 
@@ -73,8 +81,8 @@ class ShiftDispatchOptimizer:
         start_lng: float = -73.9965,
         mode: str = "collect",
         warehouse_stock: int = 0,
-        vehicle_capacity: int = 24,
-        max_legs: int = 4,
+        vehicle_capacity: int = DEFAULT_VEHICLE_CAPACITY,
+        max_legs: int = DEFAULT_MAX_LEGS,
         initial_warehouse_stock: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Leg-based dispatch plan.
@@ -101,15 +109,15 @@ class ShiftDispatchOptimizer:
             lat, lng = b.last_lat, b.last_lng
             if not lat or not lng or b.is_in_rental:
                 continue
-            is_low_batt = (b.battery_pct or 0) < 20
-            is_defective = b.service_state_code in ["COLLECT", "SERVICE_WORKSHOP", "SERVICE_EXTERNAL", "SERVICE_ON_SITE"]
+            is_low_batt = (b.battery_pct or 0) < LOW_BATTERY_PCT
+            is_defective = b.service_state_code in BROKEN_SERVICE_STATES
             is_hold = (
                 b.is_admin_locked
-                or b.dock_status == "ADMIN_DOCKED"
-                or (b.legacy_dock_status or "").upper() == "ADMIN_DOCKED"
+                or b.dock_status == DockStatus.ADMIN_DOCKED.value
+                or (b.legacy_dock_status or "").upper() == DockStatus.ADMIN_DOCKED.value
             )
             if (is_low_batt or is_defective or is_hold) and not cls.is_inside_depot(lat, lng):
-                action = "INSPECT_ON_SITE" if (b.service_state_code == "SERVICE_ON_SITE" and not is_low_batt) else "COLLECT_TO_VAN"
+                action = "INSPECT_ON_SITE" if (b.service_state_code == ServiceState.SERVICE_ON_SITE.value and not is_low_batt) else "COLLECT_TO_VAN"
                 pickups.append({
                     "bike_id": b.id,
                     "bike_name": b.name,

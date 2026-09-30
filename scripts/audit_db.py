@@ -1,7 +1,8 @@
 import sqlite3
 import os
 
-DB_PATH = "/Users/risheet/joco-backend/joco_fleet.db"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.environ.get("JOCO_DB_PATH", os.path.join(ROOT, "joco_fleet.db"))
 
 if not os.path.exists(DB_PATH):
     print(f"❌ Database not found at: {DB_PATH}")

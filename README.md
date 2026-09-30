@@ -125,8 +125,8 @@ app/
     parser.py             # field report parser
     writeback_adapter.py  # DISABLED dead code (never use)
 frontend/                 # React + MapLibre cockpit
-tests/                    # black-box chaos / stress harnesses
-maintenance_vacuum.py     # one-time VACUUM + auto_vacuum setup
+tests/                    # pytest unit + integration (safe testpaths)
+scripts/                  # operator tooling (joco.py CLI, diagnostics, vacuum)
 HANDOFF.md                # session handoff / engineering log
 AGENTS.md                 # agent rules (legacy read-only, etc.)
 ```

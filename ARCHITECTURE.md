@@ -114,9 +114,10 @@ stored as a **current snapshot** (`audit_findings`) with a `7-day` window.
 
 - `fleet_events` and finished `rentals` are pruned in batches; `ACTIVE` rentals
   are never touched. Older history remains available in the legacy DB.
-- `maintenance_vacuum.py` sets `PRAGMA auto_vacuum=INCREMENTAL` and runs a
-  one-time `VACUUM`; `reclaim_space()` then runs `PRAGMA incremental_vacuum`
-  after each full sync so freed pages are returned.
+- `scripts/maintenance_vacuum.py` (or `scripts/joco.py vacuum`) sets
+  `PRAGMA auto_vacuum=INCREMENTAL` and runs a one-time `VACUUM`; `reclaim_space()`
+  then runs `PRAGMA incremental_vacuum` after each full sync so freed pages are
+  returned.
 - Event payloads are **curated** (no duplicated `raw` blob) to cut write volume.
 
 ## 9. Frontend

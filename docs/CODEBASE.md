@@ -43,14 +43,15 @@ Where everything lives and where to make a change.
 | `components/RouteModal.jsx` | Dispatch manifest |
 | `utils/geo.js` | Shared helpers: `esriSnapshot`, `gmapsLink`, `googleStreetView`, `formatWhen`, `parseUtc` |
 
-## Root scripts
+## Operator scripts (`scripts/`)
 
 | File | Responsibility |
 |------|----------------|
+| `joco.py` | Canonical CLI: `sync full\|incremental`, `vacuum`, `audit`, `selfcheck`, `init-db` |
 | `maintenance_vacuum.py` | One-time `VACUUM` + `auto_vacuum=INCREMENTAL` (run server-stopped) |
-| `init_db.py` | Legacy seed/reset helper |
-| `migrate_and_sync.py`, `refresh_and_sync.py`, `sync_now.py` | Standalone sync utilities (superseded by the syncer; kept for ops) |
-| `audit_db.py`, `diagnostic.py`, `fix_and_sync.py`, `test_network_layer.py` | Diagnostics |
+| `audit_db.py` | Read-only SQLite fleet/station audit report |
+| `diagnostic.py`, `test_network_layer.py` | Environment / network diagnostics |
+| `archive/` | Superseded one-off sync scripts (`sync_now`, `fix_and_sync`, `migrate_and_sync`, `refresh_and_sync`, `init_db`) kept for reference; use `joco.py sync` instead |
 
 ## Where to change X
 

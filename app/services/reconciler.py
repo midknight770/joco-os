@@ -4,11 +4,16 @@ from app.models import Station, Bike
 from app.config import settings
 import logging
 
+from app.constants import (
+    BROKEN_SERVICE_STATES,
+    FUNCTIONAL,
+    MIN_RENTABLE_BATTERY_PCT,
+    RENTABLE_DOCK_STATES,
+)
+
 logger = logging.getLogger("joco.reconciler")
 
 # --- Single source of truth for rentability ---
-MIN_RENTABLE_BATTERY_PCT = 20
-RENTABLE_DOCK_STATES = ("DOCKED", "DOCKED_UNASSIGNED")
 
 
 def compute_is_available(bike: Bike) -> bool:
@@ -25,7 +30,7 @@ def compute_is_available(bike: Bike) -> bool:
         return False
     if bike.is_online is False:
         return False
-    if (bike.service_state_code or "FUNCTIONAL") != "FUNCTIONAL":
+    if (bike.service_state_code or FUNCTIONAL) != FUNCTIONAL:
         return False
     if bike.dock_status not in RENTABLE_DOCK_STATES:
         return False
@@ -90,11 +95,11 @@ async def reconcile_bike(bike: Bike) -> None:
     if not bike:
         return
 
-    joco_state = bike.service_state_code or "FUNCTIONAL"
-    legacy_state = bike.legacy_service_state_code or "FUNCTIONAL"
+    joco_state = bike.service_state_code or FUNCTIONAL
+    legacy_state = bike.legacy_service_state_code or FUNCTIONAL
 
     is_mismatch = (joco_state != legacy_state)
-    is_broken_legacy = legacy_state in ["SERVICE_WORKSHOP", "COLLECT", "SERVICE_EXTERNAL", "SERVICE_ON_SITE"]
+    is_broken_legacy = legacy_state in BROKEN_SERVICE_STATES
 
     bike.has_contradiction = False
     bike.contradiction_details = None
