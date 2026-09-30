@@ -1018,6 +1018,43 @@ summary:focus-visible,
   background: var(--jo-surface-2);
 }
 
+.jo-kpi {
+  flex-shrink: 0;
+  position: relative;
+  background: var(--jo-bg);
+  border-bottom: 1px solid var(--jo-border);
+  padding: 12px 20px;
+}
+.jo-kpi-row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+.jo-kpi-row::-webkit-scrollbar {
+  display: none;
+}
+.jo-kpi-nav {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--jo-border-strong);
+  background: var(--jo-surface-2);
+  color: var(--jo-fg);
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+.jo-kpi-nav:hover {
+  background: var(--jo-surface-3);
+}
+
 /* ---------- command palette ---------- */
 
 .jo-veil {

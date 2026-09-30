@@ -21,6 +21,8 @@ import {
   Activity,
   Bike,
   Brain,
+  ChevronLeft,
+  ChevronRight,
   Map as MapIcon,
   MapPin,
   PanelLeft,
@@ -82,6 +84,8 @@ export default function App() {
   const [branchFilter, setBranchFilter] = useState(1);
   const branchFilterRef = useRef(1);
   const rentalStatusFilterRef = useRef("all");
+  const kpiRowRef = useRef(null);
+  const [kpiScroll, setKpiScroll] = useState({ overflowing: false, atEnd: false });
   const [vehicles, setVehicles] = useState([]);
   const [flagQueue, setFlagQueue] = useState(null);
   const [tripWatch, setTripWatch] = useState(null);
@@ -342,6 +346,35 @@ export default function App() {
       .then((d) => { if (d) setRentalsFeed(d); })
       .catch(() => {});
   }, [rentalStatusFilter]);
+
+  useEffect(() => {
+    const el = kpiRowRef.current;
+    if (!el) return;
+    const update = () => {
+      const overflowing = el.scrollWidth - el.clientWidth > 4;
+      const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 4;
+      setKpiScroll((prev) =>
+        prev.overflowing === overflowing && prev.atEnd === atEnd
+          ? prev
+          : { overflowing, atEnd }
+      );
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    el.addEventListener("scroll", update, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  const scrollKpi = () => {
+    const el = kpiRowRef.current;
+    if (!el) return;
+    if (kpiScroll.atEnd) el.scrollTo({ left: 0, behavior: "smooth" });
+    else el.scrollBy({ left: el.clientWidth * 0.85, behavior: "smooth" });
+  };
 
   const handleRegenerateTripWatch = async () => {
     try {
@@ -737,17 +770,8 @@ export default function App() {
       </header>
 
       {/* KPI STRIP */}
-      <section
-        style={{
-          flexShrink: 0,
-          background: "var(--jo-bg)",
-          borderBottom: "1px solid var(--jo-border)",
-          padding: "12px 20px",
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-          gap: "10px",
-        }}
-      >
+      <section className="jo-kpi">
+        <div className="jo-kpi-row" ref={kpiRowRef}>
         {[
           {
             label: "Rentable Units",
@@ -849,6 +873,7 @@ export default function App() {
               font: "inherit",
               color: "inherit",
               minWidth: 0,
+              flex: "1 0 150px",
             }}
           >
             <span className="jo-label">{t.label}</span>
@@ -870,6 +895,17 @@ export default function App() {
             )}
           </button>
         ))}
+        </div>
+        {kpiScroll.overflowing && (
+          <button
+            className="jo-kpi-nav"
+            aria-label={kpiScroll.atEnd ? "Show first metrics" : "Show more metrics"}
+            title={kpiScroll.atEnd ? "Show first metrics" : "Show more metrics"}
+            onClick={scrollKpi}
+          >
+            {kpiScroll.atEnd ? <ChevronLeft size={16} strokeWidth={2} /> : <ChevronRight size={16} strokeWidth={2} />}
+          </button>
+        )}
       </section>
 
       {/* MAIN WORKSPACE */}
