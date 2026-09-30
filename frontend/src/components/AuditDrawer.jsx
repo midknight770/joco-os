@@ -50,7 +50,7 @@ export default function AuditDrawer({ isOpen, onClose, summary, onSelectBike }) 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>🧪</span>
-                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   Drift Audit — JOCO OS vs Legacy
                 </h2>
               </div>
@@ -60,7 +60,7 @@ export default function AuditDrawer({ isOpen, onClose, summary, onSelectBike }) 
                   : 'No audit run yet.'}
               </p>
             </div>
-            <button onClick={onClose} style={{ background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)', color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}>✕</button>
+            <button aria-label="Close" onClick={onClose} style={{ background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)', color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}>✕</button>
           </div>
 
           {summary?.has_run && (
@@ -99,7 +99,7 @@ export default function AuditDrawer({ isOpen, onClose, summary, onSelectBike }) 
                             {f.entity_name || `${f.entity_type} #${f.entity_id}`}
                             <span style={{ color: '#6f6e69', fontWeight: '600' }}> · {f.field}</span>
                           </span>
-                          <span style={{ color: '#9b9587', fontFamily: 'monospace', fontSize: '10px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          <span style={{ color: '#9b9587', fontFamily: 'var(--jo-font-mono)', fontSize: '10px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {f.local_value ?? '—'} → {f.legacy_value ?? '—'}
                           </span>
                           {f.detail && <span style={{ color: '#6f6e69', fontSize: '10px' }}>{f.detail}</span>}

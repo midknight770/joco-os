@@ -58,7 +58,7 @@ export default function UnconfirmedRentableDrawer({ isOpen, onClose, summary, on
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>🔎</span>
-                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   Unconfirmed Rentable Bikes
                 </h2>
               </div>
@@ -67,7 +67,7 @@ export default function UnconfirmedRentableDrawer({ isOpen, onClose, summary, on
                 {' '}This is a data-integrity signal, not proof a bike is broken.
               </p>
             </div>
-            <button onClick={onClose} style={{
+            <button aria-label="Close" onClick={onClose} style={{
               background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
               color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer'
             }}>✕</button>
@@ -129,7 +129,7 @@ export default function UnconfirmedRentableDrawer({ isOpen, onClose, summary, on
                       </div>
 
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', fontSize: '10px', color: '#9b9587' }}>
-                        <span>Dock: <strong style={{ color: '#cecdc3', fontFamily: 'monospace' }}>{b.port_id || '—'}</strong></span>
+                        <span>Dock: <strong style={{ color: '#cecdc3', fontFamily: 'var(--jo-font-mono)' }}>{b.port_id || '—'}</strong></span>
                         <span>Dock state: <strong style={{ color: meta.color }}>{b.port_state || 'unknown'}</strong></span>
                         <span>Bike: <strong style={{ color: '#cecdc3' }}>{b.dock_status}</strong></span>
                         <span>Battery: <strong style={{ color: '#cecdc3' }}>{b.battery_pct ?? '—'}%</strong></span>

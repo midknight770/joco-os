@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import RouteModal from "./components/RouteModal.jsx";
+import AppSidebar from "./components/AppSidebar.jsx";
+import CommandPalette from "./components/CommandPalette.jsx";
+import { rowActivation } from "./utils/a11y.js";
 import LiveFleetMap from "./components/LiveFleetMap.jsx";
 import DiscrepancyDrawer from "./components/DiscrepancyDrawer.jsx";
 import AssetTelemetryDrawer from "./components/AssetTelemetryDrawer.jsx";
@@ -20,6 +23,7 @@ import {
   Brain,
   Map as MapIcon,
   MapPin,
+  PanelLeft,
   PanelRight,
   RefreshCw,
   Rocket,
@@ -48,6 +52,19 @@ const SERVICE_STATE_COLORS = {
   DEFLEETED: "var(--jo-faint)",
 };
 
+const RENTAL_STATUS = {
+  ACTIVE: { label: "Active", color: "var(--jo-success-bright)" },
+  RESERVED: { label: "Reserved", color: "var(--jo-info-bright)" },
+  COMPLETED: { label: "Completed", color: "var(--jo-subtle)" },
+  RESERVATION_EXPIRED: { label: "Reservation expired", color: "var(--jo-warning)" },
+  RESERVATION_CANCELLED: { label: "Reservation cancelled", color: "var(--jo-danger-bright)" },
+  CANCELLED: { label: "Cancelled", color: "var(--jo-danger-bright)" },
+  FAILED: { label: "Failed", color: "var(--jo-danger-bright)" },
+};
+
+const rentalStatusMeta = (status) =>
+  RENTAL_STATUS[(status || "").toUpperCase()] || { label: status || "—", color: "var(--jo-muted)" };
+
 const fmtDur = (mins) => {
   if (mins == null) return "—";
   if (mins < 60) return `${mins}m`;
@@ -64,13 +81,15 @@ export default function App() {
   const [branches, setBranches] = useState([]);
   const [branchFilter, setBranchFilter] = useState(1);
   const branchFilterRef = useRef(1);
+  const rentalStatusFilterRef = useRef("all");
   const [vehicles, setVehicles] = useState([]);
   const [flagQueue, setFlagQueue] = useState(null);
   const [tripWatch, setTripWatch] = useState(null);
   const [misplacedBikes, setMisplacedBikes] = useState([]);
   const [rentalsFeed, setRentalsFeed] = useState(null);
   const [rentalStatusFilter, setRentalStatusFilter] = useState("all");
-  const [adminDockFilter, setAdminDockFilter] = useState("all");
+  const [legacyCounts, setLegacyCounts] = useState(null);
+  const [loadingLegacyCounts, setLoadingLegacyCounts] = useState(false);  const [adminDockFilter, setAdminDockFilter] = useState("all");
   const [expandedAdminDock, setExpandedAdminDock] = useState(null);
   const misplacedOnlyCount = useMemo(
     () => misplacedBikes.filter((m) => m.misplaced).length,
@@ -174,6 +193,8 @@ export default function App() {
   const [usersFeed, setUsersFeed] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
   const [railOpen, setRailOpen] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [showDocksDrawer, setShowDocksDrawer] = useState(false);
   const [showServiceExternalDrawer, setShowServiceExternalDrawer] = useState(false);
   const [userSearch, setUserSearch] = useState("");
@@ -273,7 +294,7 @@ export default function App() {
       getJson(`${API_BASE}/fleet/flag-queue`).then((d) => {
         if (d) setFlagQueue(d);
       }),
-      getJson(`${API_BASE}/rentals/feed?limit=50`).then((d) => {
+      getJson(`${API_BASE}/rentals/feed?limit=50${rentalStatusFilterRef.current && rentalStatusFilterRef.current !== "all" ? `&status=${rentalStatusFilterRef.current}` : ""}`).then((d) => {
         if (d) setRentalsFeed(d);
       }),
       getJson(`${API_BASE}/fleet/trip-watch`).then((d) => {
@@ -312,6 +333,15 @@ export default function App() {
     branchFilterRef.current = branchFilter;
     fetchData();
   }, [branchFilter]);
+
+  useEffect(() => {
+    rentalStatusFilterRef.current = rentalStatusFilter;
+    const s = rentalStatusFilter && rentalStatusFilter !== "all" ? `&status=${rentalStatusFilter}` : "";
+    fetch(`${API_BASE}/rentals/feed?limit=50${s}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d) setRentalsFeed(d); })
+      .catch(() => {});
+  }, [rentalStatusFilter]);
 
   const handleRegenerateTripWatch = async () => {
     try {
@@ -528,6 +558,63 @@ export default function App() {
     (v) => v.service_state_code === "FUNCTIONAL"
   ).length;
 
+  useEffect(() => {
+    function onGlobalKey(event) {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      } else if (key === "b" || key === "\\") {
+        event.preventDefault();
+        setSidebarCollapsed((collapsed) => !collapsed);
+      }
+    }
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
+
+  const loadLegacyCounts = async () => {
+    setLoadingLegacyCounts(true);
+    try {
+      const res = await fetch(`${API_BASE}/legacy/counts?refresh=true`);
+      if (res.ok) setLegacyCounts(await res.json());
+    } catch {
+      setLegacyCounts(null);
+    } finally {
+      setLoadingLegacyCounts(false);
+    }
+  };
+
+  const navItems = [
+    { key: "map", Icon: MapIcon, label: "Live Map", count: null },
+    { key: "stations", Icon: Zap, label: "Stations", count: stations.length },
+    { key: "fleet", Icon: Bike, label: "Fleet", count: legacyCounts?.vehicles?.value ?? vehicles.length },
+    { key: "rentals", Icon: Activity, label: "Rentals", count: legacyCounts?.active_rentals?.value ?? rentalsFeed?.active_count },
+    { key: "misplaced", Icon: MapPin, label: "Admin Dock", count: misplacedBikes.length },
+    { key: "users", Icon: UsersIcon, label: "Users", count: usersFeed?.synced_total },
+    { key: "intel", Icon: Brain, label: "Ops Intel", count: null },
+  ];
+  const activeNav = navItems.find((n) => n.key === activeTab) || navItems[0];
+
+  const paletteItems = [
+    ...navItems.map((n) => ({
+      id: `view:${n.key}`,
+      label: `Go to ${n.label}`,
+      keywords: n.label,
+      Icon: n.Icon,
+      run: () => setActiveTab(n.key),
+    })),
+    { id: "action:route", label: "Generate dispatch route…", keywords: "optimizer manifest van", Icon: Rocket, run: () => { setShowRouteModal(true); handleGenerateRoute(); } },
+    { id: "action:sync", label: "Run full telemetry sync", keywords: "refresh legacy hard", Icon: RefreshCw, run: () => handleHardSync() },
+    { id: "action:panel", label: "Toggle telemetry panel", keywords: "rail inspector", Icon: PanelRight, run: () => setRailOpen((o) => !o) },
+    { id: "action:sidebar", label: "Toggle sidebar", keywords: "nav source list collapse", Icon: PanelLeft, run: () => setSidebarCollapsed((c) => !c) },
+    { id: "action:legacy-counts", label: "Reconcile totals with legacy", keywords: "count active rentals vehicles authoritative", Icon: RefreshCw, run: () => loadLegacyCounts() },
+    { id: "action:discrepancies", label: "Open discrepancies", keywords: "contradiction safety", Icon: TriangleAlert, run: () => setShowDiscrepancyDrawer(true) },
+    { id: "action:flags", label: "Open flag queue", keywords: "collect inspect support", Icon: TriangleAlert, run: () => setShowFlagDrawer(true) },
+    { id: "action:battery", label: "Open low-battery overview", keywords: "dead collect", Icon: Zap, run: () => setShowLowBatteryDrawer(true) },
+  ];
+
   return (
     <div
       style={{
@@ -535,10 +622,9 @@ export default function App() {
         width: "100vw",
         backgroundColor: "#100f0f",
         color: "#FFFFFF",
-        fontFamily:
-          "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+        fontFamily: "var(--jo-font-sans)",
         display: "flex",
-        flexDirection: "column",
+        flexDirection: "row",
         overflow: "hidden",
         margin: 0,
         padding: 0,
@@ -566,103 +652,39 @@ export default function App() {
           Syncing telemetry…
         </div>
       )}
-      {/* HEADER */}
-      <header
-        style={{
-          flexShrink: 0,
-          height: "56px",
-          borderBottom: "1px solid var(--jo-border)",
-          backgroundColor: "var(--jo-bg)",
-          padding: "0 20px",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          zIndex: 30,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-          <svg
-            width="34"
-            height="34"
-            viewBox="0 0 24 24"
-            fill="none"
-            role="img"
-            aria-label="JOCO"
-            style={{ flexShrink: 0, display: "block" }}
+      {!sidebarCollapsed && (
+        <AppSidebar
+          items={navItems}
+          activeTab={activeTab}
+          onSelect={setActiveTab}
+          collapsed={false}
+          onToggle={() => setSidebarCollapsed(true)}
+        />
+      )}
+
+      <div className="jo-shell">
+      {/* TOOLBAR */}
+      <header className="jo-toolbar">
+        <div className="jo-toolbar-lead">
+          <button
+            className="jo-action"
+            aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+            aria-pressed={!sidebarCollapsed}
+            title={sidebarCollapsed ? "Show sidebar (⌘B)" : "Hide sidebar (⌘B)"}
+            onClick={() => setSidebarCollapsed((c) => !c)}
           >
-            <path
-              d="M7 4.5 H17 A2.5 2.5 0 0 1 19.5 7 V12 A7.5 7.5 0 0 1 4.5 12 V7 A2.5 2.5 0 0 1 7 4.5 Z"
-              stroke="#edb449"
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-            />
-            <circle cx="9.2" cy="10.3" r="1.2" fill="#edb449" />
-            <circle cx="14.8" cy="10.3" r="1.2" fill="#edb449" />
-          </svg>
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <h1
-                style={{
-                  fontSize: "19px",
-                  fontWeight: 800,
-                  margin: 0,
-                  letterSpacing: "-0.6px",
-                  lineHeight: 1,
-                  color: "#f5f4ef",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                JOCO OS
-              </h1>
-              <span
-                style={{
-                  padding: "4px 10px",
-                  fontSize: "10px",
-                  fontWeight: 700,
-                  lineHeight: 1,
-                  borderRadius: "9px",
-                  backgroundColor: "rgba(237, 180, 73, 0.06)",
-                  border: "1.5px solid rgba(237, 180, 73, 0.75)",
-                  color: "#edb449",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.12em",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                Live Radar
-              </span>
-            </div>
+            <PanelLeft size={15} strokeWidth={1.75} />
+          </button>
+          <div className="jo-toolbar-title">
+            <span className="jo-toolbar-eyebrow">JOCO OS</span>
+            <h1 className="jo-toolbar-heading">{activeNav.label}</h1>
           </div>
         </div>
-
-        <nav className="jo-nav">
-          {[
-            ["map", MapIcon, "Live Map", null],
-            ["stations", Zap, "Stations", stations.length],
-            ["fleet", Bike, "Fleet", vehicles.length],
-            ["rentals", Activity, "Rentals", rentalsFeed?.active_count],
-            ["misplaced", MapPin, "Admin Dock", misplacedBikes.length],
-            ["users", UsersIcon, "Users", usersFeed?.synced_total],
-            ["intel", Brain, "Ops Intel", null],
-          ].map(([key, Icon, label, count]) => (
-            <button
-              key={key}
-              className="jo-nav-item"
-              data-active={activeTab === key}
-              title={label}
-              onClick={() => setActiveTab(key)}
-            >
-              <span className="jo-nav-icon"><Icon size={15} strokeWidth={1.75} /></span>
-              {activeTab === key && <span>{label}</span>}
-              {count != null && <span className="jo-nav-count">{count}</span>}
-            </button>
-          ))}
-        </nav>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+        <div className="jo-toolbar-actions">
           <button
             className="jo-action"
             data-danger={activeDiscrepancies.length > 0}
+            aria-label={`Discrepancies and safety holds (${activeDiscrepancies.length})`}
             title="Discrepancies / safety holds"
             onClick={() => setShowDiscrepancyDrawer(true)}
           >
@@ -671,6 +693,7 @@ export default function App() {
           </button>
           <button
             className="jo-action"
+            aria-label="Generate dispatch route"
             title="Dispatch optimizer"
             onClick={() => {
               setShowRouteModal(true);
@@ -683,25 +706,32 @@ export default function App() {
           <button
             className="jo-action"
             data-active={hardSyncing}
+            aria-label={hardSyncing ? "Full telemetry sync in progress" : "Full telemetry sync from legacy"}
             title={hardSyncing ? "Full telemetry sync in progress…" : "Hard refresh — full telemetry sync from legacy"}
             onClick={handleHardSync}
             disabled={hardSyncing}
             style={{ cursor: hardSyncing ? "wait" : "pointer" }}
           >
-            <RefreshCw
-              size={14}
-              strokeWidth={1.75}
-              className={hardSyncing ? "jo-spin" : undefined}
-            />
+            <RefreshCw size={14} strokeWidth={1.75} className={hardSyncing ? "jo-spin" : undefined} />
             {hardSyncing && <span>Syncing…</span>}
           </button>
           <button
             className="jo-action"
             data-active={railOpen}
+            aria-label={railOpen ? "Hide telemetry panel" : "Show telemetry panel"}
+            aria-pressed={railOpen}
             title="Toggle telemetry panel"
             onClick={() => setRailOpen((o) => !o)}
           >
             <PanelRight size={14} strokeWidth={1.75} />
+          </button>
+          <button
+            className="jo-action"
+            aria-label="Open command palette"
+            title="Command palette (⌘K)"
+            onClick={() => setPaletteOpen(true)}
+          >
+            <span className="jo-kbd">⌘K</span>
           </button>
         </div>
       </header>
@@ -710,14 +740,11 @@ export default function App() {
       <section
         style={{
           flexShrink: 0,
-          background:
-            "radial-gradient(680px 140px at 10% 0%, rgba(237,180,73,0.16), transparent 64%)," +
-            "radial-gradient(560px 140px at 78% 0%, rgba(58,169,159,0.12), transparent 64%)," +
-            "var(--jo-bg)",
+          background: "var(--jo-bg)",
           borderBottom: "1px solid var(--jo-border)",
-          padding: "10px 20px",
+          padding: "12px 20px",
           display: "grid",
-          gridTemplateColumns: "repeat(8, 1fr)",
+          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
           gap: "10px",
         }}
       >
@@ -730,6 +757,17 @@ export default function App() {
             onClick: rentableSummary?.not_confirmed > 0 ? () => setShowUnconfirmedDrawer(true) : null,
             badge: "Rentable",
             badgeColor: "var(--jo-success-bright)",
+          },
+          {
+            label: "Live Rentals",
+            value: (legacyCounts?.active_rentals?.value ?? rentalsFeed?.active_count ?? 0).toLocaleString() + " Units",
+            sub: legacyCounts
+              ? "legacy " + legacyCounts.active_rentals.value.toLocaleString() + " · mirror " + legacyCounts.active_rentals.mirror.toLocaleString()
+              : "pull authoritative total →",
+            subColor: "var(--jo-info-bright)",
+            onClick: () => loadLegacyCounts(),
+            badge: legacyCounts ? "Authoritative" : "Live",
+            badgeColor: "var(--jo-info-bright)",
           },
           {
             label: "Hardware Docks",
@@ -797,7 +835,7 @@ export default function App() {
           <button
             key={t.label}
             onClick={t.onClick || undefined}
-            className="jo-glass-tile"
+            className="jo-stat"
             data-clickable={t.onClick ? "true" : "false"}
             style={{
               display: "flex",
@@ -1319,6 +1357,7 @@ export default function App() {
             >
               <input
                 type="text"
+                aria-label="Search bikes by code, ID, or station"
                 placeholder="🔍 Search Bike Code, ID (#1024), Station..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -1644,8 +1683,9 @@ export default function App() {
               overflowY: "auto",
               display: "flex",
               flexDirection: "column",
-              gap: "10px",
+              gap: "8px",
               padding: "18px 24px",
+              fontFamily: "var(--jo-font-mono)",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
@@ -1654,11 +1694,27 @@ export default function App() {
                   fontSize: "16px",
                   fontWeight: 600,
                   margin: 0,
-                  color: "#4385be",
+                  color: "var(--jo-fg-strong)",
+                  fontFamily: "var(--jo-font-mono)",
                 }}
               >
-                🔄 Active Rentals ({rentalsFeed?.active_count ?? 0} live)
+                🔄 Active Rentals ({(legacyCounts?.active_rentals?.value ?? rentalsFeed?.active_count ?? 0).toLocaleString()} live)
               </h2>
+              <button
+                className="jo-action"
+                onClick={loadLegacyCounts}
+                disabled={loadingLegacyCounts}
+                aria-label="Reconcile active rentals with legacy"
+                title="Pull the authoritative active-rental total from legacy"
+              >
+                <RefreshCw size={13} strokeWidth={1.75} className={loadingLegacyCounts ? "jo-spin" : undefined} />
+                {legacyCounts ? "Refresh" : "From legacy"}
+              </button>
+              {legacyCounts?.active_rentals && (
+                <span style={{ fontSize: "10px", color: "var(--jo-subtle)" }}>
+                  legacy {legacyCounts.active_rentals.value.toLocaleString()} · mirror {legacyCounts.active_rentals.mirror.toLocaleString()}
+                </span>
+              )}
               <select
                 value={rentalStatusFilter}
                 onChange={(e) => setRentalStatusFilter(e.target.value)}
@@ -1674,8 +1730,13 @@ export default function App() {
                 }}
               >
                 <option value="all">All statuses</option>
-                <option value="active">Active</option>
-                <option value="completed">Completed</option>
+                <option value="ACTIVE">Active</option>
+                <option value="RESERVED">Reserved</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="RESERVATION_EXPIRED">Reservation expired</option>
+                <option value="RESERVATION_CANCELLED">Reservation cancelled</option>
+                <option value="FAILED">Failed</option>
+                <option value="CANCELLED">Cancelled</option>
               </select>
               <span style={{ fontSize: "11px", color: "#9b9587" }}>
                 latest {visibleRentalItems.length} rentals · live (SSE + 20s poll)
@@ -1683,16 +1744,8 @@ export default function App() {
             </div>
 
             <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "84px 84px 1.1fr 1.5fr 1fr 1fr 80px",
-                gap: "8px",
-                padding: "0 12px",
-                fontSize: "9px",
-                color: "#6f6e69",
-                fontWeight: 600,
-                textTransform: "uppercase",
-              }}
+              className="jo-rental-head"
+              style={{ gridTemplateColumns: "80px 84px 1.1fr 1.6fr 1fr 0.7fr 64px" }}
             >
               <span>ID</span>
               <span>Status</span>
@@ -1713,76 +1766,36 @@ export default function App() {
                 return (
                   <div
                     key={r.id}
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "84px 84px 1.1fr 1.5fr 1fr 1fr 80px",
-                      gap: "8px",
-                      alignItems: "center",
-                      backgroundColor: "#1c1b1a",
-                      padding: "10px 12px",
-                      borderRadius: "12px",
-                      border: isActive
-                        ? "1px solid rgba(135, 154, 57,0.2)"
-                        : "1px solid rgba(206, 205, 195,0.06)",
-                    }}
+                    className="jo-rental-row"
+                    data-active={isActive}
+                    style={{ gridTemplateColumns: "80px 84px 1.1fr 1.6fr 1fr 0.7fr 64px" }}
                   >
-                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "11px", color: "#9b9587" }}>
-                      #{r.id}
+                    <span className="jo-rental-meta" style={{ fontSize: "11px" }}>#{r.id}</span>
+                    <span className="jo-rental-status" data-active={isActive}>
+                      <span className="jo-dot" data-active={isActive} />
+                      <span style={{ color: rentalStatusMeta(r.status).color }}>{rentalStatusMeta(r.status).label}</span>
                     </span>
                     <span
-                      style={{
-                        padding: "2px 8px",
-                        borderRadius: "999px",
-                        fontSize: "9px",
-                        fontWeight: 600,
-                        justifySelf: "start",
-                        backgroundColor: isActive
-                          ? "rgba(135, 154, 57,0.12)"
-                          : "rgba(206, 205, 195,0.06)",
-                        color: isActive ? "#879a39" : "#9b9587",
-                      }}
-                    >
-                      {isActive ? "Active" : (r.status || "—").charAt(0) + (r.status || "—").slice(1).toLowerCase()}
-                    </span>
-                    <span
+                      className="jo-rental-vehicle"
                       onClick={() => {
                         const v = vehicles.find((x) => x.id === r.bike_id);
                         if (v) setSelectedVehicle(v);
                       }}
-                      style={{
-                        fontSize: "12px",
-                        fontWeight: 700,
-                        color: "#FFFFFF",
-                        cursor: r.bike_name ? "pointer" : "default",
-                      }}
+                      title={r.bike_name ? "Open telemetry" : undefined}
+                      style={{ cursor: r.bike_name ? "pointer" : "default" }}
                     >
-                      {r.bike_name || "—"}{" "}
-                      <span style={{ color: "#6f6e69", fontWeight: 600, fontSize: "10px" }}>
-                        #{r.bike_id}
+                      {r.bike_name || "—"} <span className="jo-rental-meta">#{r.bike_id}</span>
+                    </span>
+                    <span className="jo-rental-customer">
+                      <span className="jo-rental-line">
+                        <span className="jo-rental-name">{r.customer_name || "—"}</span>
+                        <span className="jo-rental-meta">#{r.customer_id}</span>
                       </span>
+                      {r.customer_email && <span className="jo-rental-email">{r.customer_email}</span>}
                     </span>
-                    <span style={{ fontSize: "11px", color: "#cecdc3" }}>
-                      {r.customer_name || "—"}{" "}
-                      <span style={{ color: "#6f6e69", fontSize: "10px" }}>#{r.customer_id}</span>
-                      {r.customer_email && (
-                        <div style={{ fontSize: "9px", color: "#6f6e69" }}>{r.customer_email}</div>
-                      )}
-                    </span>
-                    <span style={{ fontSize: "10px", color: "#9b9587" }}>
-                      {formatWhen(r.started_at)}
-                    </span>
-                    <span style={{ fontSize: "10px", color: "#9b9587" }}>
-                      {r.ended_at ? formatWhen(r.ended_at) : "—"}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: "11px",
-                        fontWeight: 700,
-                        color: isActive ? "#879a39" : "#cecdc3",
-                      }}
-                    >
-                      {fmtDur(r.duration_minutes_live)}
-                    </span>
+                    <span className="jo-rental-time">{formatWhen(r.started_at)}</span>
+                    <span className="jo-rental-time">{r.ended_at ? formatWhen(r.ended_at) : "—"}</span>
+                    <span className="jo-rental-duration" data-active={isActive}>{fmtDur(r.duration_minutes_live)}</span>
                   </div>
                 );
               })
@@ -1853,7 +1866,7 @@ export default function App() {
                   <div key={m.bike_name}>
                     <div
                       className="jo-row"
-                      onClick={() => setExpandedAdminDock(open ? null : m.bike_name)}
+                      {...rowActivation(() => setExpandedAdminDock(open ? null : m.bike_name))}
                       style={{
                         gridTemplateColumns: ADMIN_DOCK_COLS,
                         border: "none",
@@ -1959,10 +1972,11 @@ export default function App() {
               flexDirection: "column",
               gap: "10px",
               padding: "18px 24px",
+              fontFamily: "var(--jo-font-mono)",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-              <h2 style={{ fontSize: "16px", fontWeight: 600, margin: 0, color: "#4385be" }}>
+              <h2 style={{ fontSize: "16px", fontWeight: 600, margin: 0, color: "var(--jo-fg-strong)", fontFamily: "var(--jo-font-mono)" }}>
                 👥 Users
               </h2>
               <span style={{ fontSize: "11px", color: "#9b9587" }}>
@@ -1972,6 +1986,7 @@ export default function App() {
               </span>
               <input
                 value={userSearch}
+                aria-label="Search users by name, email, phone or ID"
                 onChange={(e) => setUserSearch(e.target.value)}
                 placeholder="🔎 Search name, email, phone or ID"
                 style={{
@@ -2006,112 +2021,97 @@ export default function App() {
               </select>
             </div>
 
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "70px 1fr 1.2fr 110px 110px 160px 80px 110px 110px",
-                gap: "8px",
-                padding: "0 12px",
-                fontSize: "9px",
-                color: "#6f6e69",
-                fontWeight: 600,
-                textTransform: "uppercase",
-              }}
-            >
-              <span>ID</span>
-              <span>Name</span>
-              <span>Email</span>
-              <span>Phone</span>
-              <span>Status</span>
-              <span>Verification</span>
-              <span>Rentals</span>
-              <span>Last rental</span>
-              <span>Registered</span>
-            </div>
+            <div style={{ overflowX: "auto" }}>
+              <div style={{ minWidth: "840px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <div
+                  className="jo-rental-head"
+                  style={{ gridTemplateColumns: "52px minmax(0,1fr) minmax(0,1.1fr) 106px 90px 120px 50px 108px 108px" }}
+                >
+                  <span>ID</span>
+                  <span>Name</span>
+                  <span>Email</span>
+                  <span>Phone</span>
+                  <span>Status</span>
+                  <span>Verification</span>
+                  <span>Rentals</span>
+                  <span>Last rental</span>
+                  <span>Registered</span>
+                </div>
 
-            {!usersFeed || usersFeed.items.length === 0 ? (
-              <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
-                No users match this search yet. The directory is still backfilling from legacy.
-              </div>
-            ) : (
-              usersFeed.items.map((u) => {
-                const suspended = (u.account_status || "").toUpperCase() === "SUSPENDED";
-                const docsOk = (u.identity_verification_status || "").toUpperCase() === "SUCCESS";
-                const badge = (ok) => ({
-                  padding: "1px 6px",
-                  borderRadius: "4px",
-                  fontSize: "9px",
-                  fontWeight: 600,
-                  backgroundColor: ok ? "rgba(135, 154, 57,0.12)" : "rgba(206, 205, 195,0.05)",
-                  color: ok ? "#879a39" : "#6f6e69",
-                });
-                return (
-                  <div
-                    key={u.id}
-                    onClick={() => setSelectedUser(u)}
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "70px 1fr 1.2fr 110px 110px 160px 80px 110px 110px",
-                      gap: "8px",
-                      alignItems: "center",
-                      backgroundColor: "#1c1b1a",
-                      padding: "9px 12px",
-                      borderRadius: "12px",
-                      cursor: "pointer",
-                      border: suspended
-                        ? "1px solid rgba(209, 77, 65,0.25)"
-                        : "1px solid rgba(206, 205, 195,0.06)",
-                    }}
-                  >
-                    <span style={{ fontFamily: "var(--jo-font-mono)", fontSize: "11px", color: "#9b9587" }}>
-                      #{u.id}
-                    </span>
-                    <span style={{ fontSize: "12px", fontWeight: 700, color: "#FFFFFF" }}>
-                      {u.name || "—"}
-                      {u.partner_name && (
-                        <span style={{ marginLeft: "6px", fontSize: "9px", color: "#C084FC" }}>
-                          {u.partner_name}
-                        </span>
-                      )}
-                    </span>
-                    <span style={{ fontSize: "11px", color: "#cecdc3", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {u.email || "—"}
-                    </span>
-                    <span style={{ fontSize: "11px", color: "#cecdc3" }}>{u.phone || "—"}</span>
-                    <span style={{ fontSize: "11px" }}>
-                      <span style={{ color: suspended ? "#d14d41" : "#879a39", fontWeight: 700 }}>
-                        {suspended ? "● Suspended" : "● Active"}
-                      </span>
-                      {u.outstanding_debt > 0 && (
-                        <div style={{ fontSize: "9px", color: "#da702c" }}>
-                          debt ${u.outstanding_debt.toFixed(2)}
-                        </div>
-                      )}
-                    </span>
-                    <span style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                      <span style={badge(docsOk)}>Docs</span>
-                      <span style={badge(u.identity_verified)}>ID</span>
-                      <span style={badge(u.phone_verified)}>Phone</span>
-                      <span style={badge(u.email_verified)}>Email</span>
-                    </span>
-                    <span style={{ fontSize: "12px", fontWeight: 700, color: "#cecdc3" }}>
-                      {u.rentals_count || 0}
-                    </span>
-                    <span style={{ fontSize: "10px", color: "#9b9587" }}>
-                      {u.last_rental_at ? formatWhen(u.last_rental_at) : "—"}
-                    </span>
-                    <span style={{ fontSize: "10px", color: "#9b9587" }}>
-                      {u.registered_at ? formatWhen(u.registered_at) : "—"}
-                      {u.last_login && (
-                        <div style={{ fontSize: "9px", color: "#6f6e69" }}>
-                          login {formatWhen(u.last_login)}
-                        </div>
-                      )}
-                    </span>
+                {!usersFeed || usersFeed.items.length === 0 ? (
+                  <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>
+                    No users match this search yet. The directory is still backfilling from legacy.
                   </div>
-                );
-              })
-            )}
+                ) : (
+                  usersFeed.items.map((u) => {
+                    const suspended = (u.account_status || "").toUpperCase() === "SUSPENDED";
+                    const docsOk = (u.identity_verification_status || "").toUpperCase() === "SUCCESS";
+                    const badge = (ok) => ({
+                      padding: "1px 6px",
+                      borderRadius: "4px",
+                      fontSize: "9px",
+                      fontWeight: 600,
+                      backgroundColor: ok ? "rgba(135, 154, 57,0.12)" : "rgba(206, 205, 195,0.05)",
+                      color: ok ? "var(--jo-success-bright)" : "var(--jo-faint)",
+                    });
+                    return (
+                      <div
+                        key={u.id}
+                        className="jo-rental-row"
+                        data-suspended={suspended}
+                        onClick={() => setSelectedUser(u)}
+                        style={{
+                          gridTemplateColumns: "52px minmax(0,1fr) minmax(0,1.1fr) 106px 90px 120px 50px 108px 108px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <span className="jo-rental-meta" style={{ fontSize: "11px" }}>#{u.id}</span>
+                        <span title={u.name || undefined} style={{ minWidth: 0, fontSize: "12px", fontWeight: 700, color: "var(--jo-fg-strong)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {u.name || "—"}
+                          {u.partner_name && (
+                            <span style={{ marginLeft: "6px", fontSize: "9px", color: "var(--jo-purple)" }}>
+                              {u.partner_name}
+                            </span>
+                          )}
+                        </span>
+                        <span title={u.email || undefined} style={{ minWidth: 0, fontSize: "11px", color: "var(--jo-fg)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {u.email || "—"}
+                        </span>
+                        <span className="jo-rental-time">{u.phone || "—"}</span>
+                        <span style={{ fontSize: "11px" }}>
+                          <span style={{ color: suspended ? "var(--jo-danger-bright)" : "var(--jo-success-bright)", fontWeight: 700 }}>
+                            ● {suspended ? "Suspended" : "Active"}
+                          </span>
+                          {u.outstanding_debt > 0 && (
+                            <div style={{ fontSize: "9px", color: "var(--jo-warning)" }}>
+                              debt ${u.outstanding_debt.toFixed(2)}
+                            </div>
+                          )}
+                        </span>
+                        <span style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                          <span style={badge(docsOk)}>Docs</span>
+                          <span style={badge(u.identity_verified)}>ID</span>
+                          <span style={badge(u.phone_verified)}>Phone</span>
+                          <span style={badge(u.email_verified)}>Email</span>
+                        </span>
+                        <span className="jo-rental-duration">{u.rentals_count || 0}</span>
+                        <span className="jo-rental-time">
+                          {u.last_rental_at ? formatWhen(u.last_rental_at) : "—"}
+                        </span>
+                        <span className="jo-rental-time">
+                          {u.registered_at ? formatWhen(u.registered_at) : "—"}
+                          {u.last_login && (
+                            <div style={{ fontSize: "9px", color: "var(--jo-faint)" }}>
+                              login {formatWhen(u.last_login)}
+                            </div>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
 
             {usersFeed && usersFeed.total > usersFeed.items.length && (
               <button
@@ -2165,6 +2165,7 @@ export default function App() {
           />
         )}
       </main>
+      </div>
 
       {/* MODALS & DRAWERS */}
       <RouteModal
@@ -2372,6 +2373,7 @@ export default function App() {
                   </p>
                 </div>
                 <button
+                  aria-label="Close station details"
                   onClick={() => setSelectedStation(null)}
                   style={{
                     background: "#282726",
@@ -2790,6 +2792,17 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {paletteOpen && (
+        <CommandPalette
+          items={paletteItems}
+          onClose={() => setPaletteOpen(false)}
+          onRun={(item) => {
+            item.run();
+            setPaletteOpen(false);
+          }}
+        />
       )}
     </div>
   );

@@ -106,7 +106,7 @@ export default function RouteModal({
               </span>
             </div>
           </div>
-          <button className="jo-btn jo-btn-ghost" onClick={onClose}>✕</button>
+          <button className="jo-btn jo-btn-ghost" aria-label="Close" onClick={onClose}>✕</button>
         </div>
 
         {/* controls */}

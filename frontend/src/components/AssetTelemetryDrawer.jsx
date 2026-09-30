@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Bike, Gauge, ScrollText, ShieldCheck, TriangleAlert } from "lucide-react";
 import BikeTrail from "./BikeTrail.jsx";
 import { parseUtc } from "../utils/geo.js";
+import { rowActivation } from "../utils/a11y.js";
 
 const API_BASE = "/api/v1";
 
@@ -419,7 +420,7 @@ export default function AssetTelemetryDrawer(props) {
                 <ShieldCheck size={12} strokeWidth={1.75} />
                 {verifying ? "Verifying…" : "Verify"}
               </button>
-              <button className="jo-btn jo-btn-ghost" onClick={onClose}>✕</button>
+              <button className="jo-btn jo-btn-ghost" aria-label="Close" onClick={onClose}>✕</button>
             </div>
           </div>
 
@@ -568,7 +569,7 @@ export default function AssetTelemetryDrawer(props) {
                       <div key={r.id}>
                         <div
                           className="jo-row"
-                          onClick={() => setExpandedRental(open ? null : r.id)}
+                          {...rowActivation(() => setExpandedRental(open ? null : r.id))}
                           style={{ gridTemplateColumns: RENTAL_COLS, border: "none", borderTop: "1px solid var(--jo-border)", borderRadius: 0, background: open ? "var(--jo-surface-2)" : "transparent", cursor: "pointer" }}
                         >
                           <span style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "1px", lineHeight: 1.25 }}>
@@ -739,9 +740,18 @@ export default function AssetTelemetryDrawer(props) {
                     <div key={ev.id}>
                       <div
                         className="jo-row"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setExpandedActivity(open ? null : ev.id);
                           trailRef.current?.focusTime(ev.source_timestamp);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+                            event.preventDefault();
+                            setExpandedActivity(open ? null : ev.id);
+                            trailRef.current?.focusTime(ev.source_timestamp);
+                          }
                         }}
                         style={{ gridTemplateColumns: ACTIVITY_COLS, border: "none", borderTop: "1px solid var(--jo-border)", borderRadius: 0, background: open ? "var(--jo-surface-2)" : "transparent", cursor: "pointer" }}
                       >

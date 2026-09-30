@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CircleAlert, Plug } from 'lucide-react';
+import { rowActivation } from '../utils/a11y.js';
 
 const API_BASE = '/api/v1';
 
@@ -61,7 +62,7 @@ export default function DocksDrawer({ isOpen, onClose, onSelectStation }) {
               {loading && !data ? 'loading…' : `${t.docks || 0} docks across ${data?.stations?.length || 0} stations`}
             </p>
           </div>
-          <button className="jo-btn jo-btn-ghost" onClick={onClose}>✕</button>
+          <button className="jo-btn jo-btn-ghost" aria-label="Close" onClick={onClose}>✕</button>
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -118,7 +119,7 @@ export default function DocksDrawer({ isOpen, onClose, onSelectStation }) {
                 <div
                   key={s.station_id}
                   className="jo-row"
-                  onClick={() => onSelectStation && onSelectStation(s.station_id)}
+                  {...rowActivation(() => onSelectStation && onSelectStation(s.station_id))}
                   style={{
                     gridTemplateColumns: '1fr 150px 60px 74px 74px',
                     border: 'none', borderTop: '1px solid var(--jo-border)', borderRadius: 0,

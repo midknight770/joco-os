@@ -32,7 +32,7 @@ export default function DiscrepancyDrawer({
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>⚠️</span>
-                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   Discrepancy & Triage Center
                 </h2>
               </div>
@@ -41,6 +41,7 @@ export default function DiscrepancyDrawer({
               </p>
             </div>
             <button
+              aria-label="Close"
               onClick={onClose}
               style={{ background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)', color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}
             >

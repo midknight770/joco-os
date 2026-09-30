@@ -133,7 +133,7 @@ export default function FlagQueueDrawer({ isOpen, onClose, queue, onSelectBike }
               <input type="checkbox" checked={showPreviews} onChange={(e) => setShowPreviews(e.target.checked)} />
               Map previews
             </label>
-            <button className="jo-btn jo-btn-ghost" onClick={onClose}>✕</button>
+            <button className="jo-btn jo-btn-ghost" aria-label="Close" onClick={onClose}>✕</button>
           </div>
         </div>
 

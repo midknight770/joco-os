@@ -14,7 +14,7 @@ function Field({ label, value, mono }) {
       <span style={{ color: '#9b9587', flexShrink: 0 }}>{label}</span>
       <span style={{
         color: '#cecdc3', textAlign: 'right', wordBreak: 'break-word',
-        fontFamily: mono ? 'monospace' : 'inherit',
+        fontFamily: mono ? 'var(--jo-font-mono)' : 'inherit',
       }}>{value ?? '—'}</span>
     </div>
   );
@@ -86,7 +86,7 @@ export default function UserDrawer({ user, onClose, onSelectBike }) {
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>👤</span>
-                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   {fullName}
                 </h2>
               </div>
@@ -103,7 +103,7 @@ export default function UserDrawer({ user, onClose, onSelectBike }) {
                 <Tag label={`Docs: ${d.identity_verification_status || '—'}`} ok={docsOk} />
               </div>
             </div>
-            <button onClick={onClose} style={{
+            <button aria-label="Close" onClick={onClose} style={{
               background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
               color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer',
             }}>✕</button>
@@ -204,7 +204,7 @@ export default function UserDrawer({ user, onClose, onSelectBike }) {
                     border: active ? '1px solid rgba(135, 154, 57,0.25)' : '1px solid rgba(206, 205, 195,0.06)',
                   }}>
                     <div style={{ fontSize: '11px' }}>
-                      <span style={{ fontFamily: 'monospace', color: '#9b9587' }}>#{r.id}</span>{' '}
+                      <span style={{ fontFamily: 'var(--jo-font-mono)', color: '#9b9587' }}>#{r.id}</span>{' '}
                       <strong
                         style={{ color: '#FFFFFF', cursor: r.bike_name ? 'pointer' : 'default' }}
                         onClick={() => {

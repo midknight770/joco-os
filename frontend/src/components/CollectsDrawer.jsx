@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import {
   parseUtc, darkTile, gmapsLink, googleStreetView,
 } from '../utils/geo.js';
+import { rowActivation } from '../utils/a11y.js';
 
 const COLLECT_COLS = "96px 122px 62px 1fr 70px 78px";
 
@@ -124,7 +125,7 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>🛑</span>
-                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
+                <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   Retrieve &amp; verify — Collect / Lost / Inspect
                 </h2>
               </div>
@@ -132,7 +133,7 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
                 {rows.length} shown · {collects.length} total · {daytimeCount} day · {nighttimeCount} night · {undatedCount} undated
               </p>
             </div>
-            <button onClick={onClose} style={{
+            <button aria-label="Close" onClick={onClose} style={{
               background: '#282726', border: '1px solid rgba(206, 205, 195,0.1)',
               color: '#FFFFFF', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer',
             }}>✕</button>
@@ -194,7 +195,7 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
                   <div key={v.id}>
                     <div
                       className="jo-row"
-                      onClick={() => setExpandedId(open ? null : v.id)}
+                      {...rowActivation(() => setExpandedId(open ? null : v.id))}
                       style={{
                         gridTemplateColumns: COLLECT_COLS,
                         border: "none",

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Brain,
   Clock,
   TrendingUp,
@@ -9,6 +10,7 @@ import {
 } from 'lucide-react';
 
 import { formatWhen, darkTile, gmapsLink } from '../utils/geo.js';
+import { rowActivation } from '../utils/a11y.js';
 
 const API_BASE = '/api/v1';
 
@@ -52,9 +54,25 @@ const VIEWS = [
   ['sla', Clock, 'SLA'],
   ['forecast', TrendingUp, 'Forecast'],
   ['anomalies', TriangleAlert, 'Anomalies'],
+  ['rentals', Activity, 'Rentals'],
   ['economics', DollarSign, 'Economics'],
   ['replay', Film, 'Replay'],
 ];
+
+const RENTAL_STATE = {
+  ACTIVE: { label: 'Active', color: 'var(--jo-success-bright)' },
+  RESERVED: { label: 'Reserved', color: 'var(--jo-info-bright)' },
+  COMPLETED: { label: 'Completed', color: 'var(--jo-subtle)' },
+  RESERVATION_EXPIRED: { label: 'Reservation expired', color: 'var(--jo-warning)' },
+  RESERVATION_CANCELLED: { label: 'Reservation cancelled', color: 'var(--jo-danger-bright)' },
+  CANCELLED: { label: 'Cancelled', color: 'var(--jo-danger-bright)' },
+  FAILED: { label: 'Failed', color: 'var(--jo-danger-bright)' },
+};
+
+const rentalState = (status) =>
+  RENTAL_STATE[(status || '').toUpperCase()] || { label: status || '—', color: 'var(--jo-muted)' };
+
+const RENTALS_COLS = '72px 122px 104px minmax(0,1fr) 62px';
 
 const STATES_COLS = '104px 156px 50px 50px 54px 58px 1fr 36px';
 
@@ -88,7 +106,7 @@ function RowTable({ headers, columns, rows, rowKey, renderCells, selectedKey, on
             key={key}
             className="jo-row"
             data-selected={selectedKey === key}
-            onClick={() => onSelect(selectedKey === key ? null : row)}
+            {...rowActivation(() => onSelect(selectedKey === key ? null : row))}
             style={{
               gridTemplateColumns: columns,
               border: 'none',
@@ -181,6 +199,8 @@ export default function OpsIntel({ onSelectBike }) {
   const [replaying, setReplaying] = useState(false);
   const [etaById, setEtaById] = useState({});
   const [economics, setEconomics] = useState(null);
+  const [rentalStateFilter, setRentalStateFilter] = useState('ALL');
+  const [rentals, setRentals] = useState(null);
 
   useEffect(() => { setSelected(null); }, [view]);
 
@@ -226,6 +246,13 @@ export default function OpsIntel({ onSelectBike }) {
     fetch(`${API_BASE}/ops/economics?days=30`).then((r) => (r.ok ? r.json() : null)).then(setEconomics).catch(() => {});
   }, [view]);
 
+  useEffect(() => {
+    if (view !== 'rentals') return;
+    const p = new URLSearchParams({ limit: '100' });
+    if (rentalStateFilter !== 'ALL') p.set('status', rentalStateFilter);
+    fetch(`${API_BASE}/rentals/feed?` + p.toString()).then((r) => (r.ok ? r.json() : null)).then(setRentals).catch(() => {});
+  }, [view, rentalStateFilter]);
+
   const total = bikes?.total || fleet?.total || 0;
 
   const runReplay = async () => {
@@ -267,7 +294,7 @@ export default function OpsIntel({ onSelectBike }) {
         {/* header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '14px 20px 10px', flexWrap: 'wrap' }}>
           <span className="jo-heading" style={{ fontSize: '15px' }}>Ops Intel</span>
-          <div style={{ display: 'flex', gap: '2px', background: 'var(--jo-surface)', border: '1px solid var(--jo-border)', borderRadius: 'var(--jo-radius)', padding: '3px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px', background: 'var(--jo-surface)', border: '1px solid var(--jo-border)', borderRadius: 'var(--jo-radius)', padding: '3px' }}>
             {VIEWS.map(([key, Icon, label]) => (
               <button
                 key={key}
@@ -373,7 +400,7 @@ export default function OpsIntel({ onSelectBike }) {
                       <span style={{ minWidth: 0, fontSize: '10px', color: 'var(--jo-warning)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {(b.anomalies || []).join(' · ') || '—'}
                       </span>
-                      <button className="jo-btn jo-btn-ghost" title="Open telemetry" style={{ padding: '2px 7px', fontSize: '11px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(b.bike_id); }}>
+                      <button className="jo-btn jo-btn-ghost" aria-label="Open telemetry" title="Open telemetry" style={{ padding: '2px 7px', fontSize: '11px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(b.bike_id); }}>
                         ›
                       </button>
                     </>
@@ -533,6 +560,65 @@ export default function OpsIntel({ onSelectBike }) {
           )}
 
           {/* ---------------- ECONOMICS ---------------- */}
+          {view === 'rentals' && (
+            <>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {(() => {
+                  const counts = rentals?.status_counts || {};
+                  const states = ['ALL', ...Object.keys(counts).sort((a, b) => counts[b] - counts[a])];
+                  return states.map((s) => {
+                    const meta = s === 'ALL' ? { label: 'All', color: 'var(--jo-fg)' } : rentalState(s);
+                    const n = s === 'ALL'
+                      ? Object.values(counts).reduce((a, b) => a + b, 0)
+                      : counts[s];
+                    return (
+                      <button
+                        key={s}
+                        className="jo-chip"
+                        data-active={rentalStateFilter === s}
+                        onClick={() => setRentalStateFilter(s)}
+                      >
+                        <span style={{ color: meta.color }}>{meta.label}</span>
+                        <span className="jo-mono" style={{ color: 'var(--jo-faint)' }}>{n != null ? n.toLocaleString() : '—'}</span>
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+              <RowTable
+                headers={['ID', 'Status', 'Vehicle', 'Customer', 'Duration']}
+                columns={RENTALS_COLS}
+                rows={rentals?.items || []}
+                rowKey={(r) => r.id}
+                selectedKey={selected?.id}
+                onSelect={setSelected}
+                empty="No rentals in this state."
+                renderCells={(r) => {
+                  const meta = rentalState(r.status);
+                  const isActive = r.status === 'ACTIVE';
+                  return (
+                    <>
+                      <span className="jo-rental-meta" style={{ fontSize: '11px' }}>#{r.id}</span>
+                      <span className="jo-rental-status" data-active={isActive}>
+                        <span className="jo-dot" data-active={isActive} />
+                        <span style={{ color: meta.color }}>{meta.label}</span>
+                      </span>
+                      <span className="jo-rental-vehicle" style={{ fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {r.bike_name || '—'} <span className="jo-rental-meta">#{r.bike_id}</span>
+                      </span>
+                      <span style={{ minWidth: 0, fontSize: '11px', color: 'var(--jo-fg)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {r.customer_name || '—'} <span className="jo-rental-meta">#{r.customer_id}</span>
+                      </span>
+                      <span className="jo-rental-duration" data-active={isActive}>
+                        {fmtEta(r.duration_minutes_live)}
+                      </span>
+                    </>
+                  );
+                }}
+              />
+            </>
+          )}
+
           {view === 'economics' && (
             <>
               <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
@@ -739,6 +825,29 @@ export default function OpsIntel({ onSelectBike }) {
               ['History flows (28d)', selected.history_rentals],
               ['Computed', selected.computed_at ? formatWhen(selected.computed_at) : '—'],
             ]} />
+          </>
+        ) : view === 'rentals' ? (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span className="jo-mono" style={{ fontSize: '14px', color: 'var(--jo-fg-strong)' }}>Rental #{selected.id}</span>
+              <span className="jo-badge" style={{ color: rentalState(selected.status).color }}>{rentalState(selected.status).label}</span>
+            </div>
+            <KVList rows={[
+              ['Vehicle', selected.bike_name ? `${selected.bike_name} #${selected.bike_id}` : `#${selected.bike_id}`],
+              ['Customer', selected.customer_name || '—'],
+              ['Email', selected.customer_email || '—'],
+              ['Started', selected.started_at ? formatWhen(selected.started_at) : '—'],
+              ['Ended', selected.ended_at ? formatWhen(selected.ended_at) : '—'],
+              ['Duration', fmtEta(selected.duration_minutes_live)],
+              ['Distance', selected.distance_meters ? `${(selected.distance_meters / 1000).toFixed(1)} km` : '—'],
+              ['Pass', selected.pass_name || selected.pass_type || '—'],
+              ['Start', selected.start_station_address || '—'],
+              ['End', selected.end_station_address || '—'],
+              ['Late fee', selected.late_fee ? 'yes' : 'no'],
+            ]} />
+            {onSelectBike && selected.bike_id && (
+              <button className="jo-btn jo-btn-ghost" style={{ fontSize: '10px', padding: '4px 9px', alignSelf: 'flex-start' }} onClick={() => onSelectBike(selected.bike_id)}>Open telemetry</button>
+            )}
           </>
         ) : (
           <>

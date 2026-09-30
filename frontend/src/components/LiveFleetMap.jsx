@@ -464,6 +464,7 @@ export default function LiveFleetMap({
         <div style={{ position: 'relative', width: '100%' }}>
           <input
             value={searchQuery}
+            aria-label="Search by bike ID"
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="🔎 Search by Bike ID"
             style={{

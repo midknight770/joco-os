@@ -1,4 +1,5 @@
 import React from 'react';
+import { rowActivation } from '../utils/a11y.js';
 
 /**
  * Scrollable telemetry table with expandable inset detail panels.
@@ -45,7 +46,7 @@ export default function ExpandRowTable({
             <div key={key}>
               <div
                 className="jo-row"
-                onClick={() => onToggle(open ? null : key)}
+                {...rowActivation(() => onToggle(open ? null : key))}
                 style={{
                   gridTemplateColumns: columns,
                   border: 'none',
