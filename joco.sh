@@ -225,14 +225,26 @@ cmd_status() {
 }
 
 cmd_logs_follow() {
+  local stay=0
+  case "${1:-}" in --stay) stay=1 ;; esac
   echo "Following $UVICORN_LOG — heartbeat every 15s. Ctrl+C exits (backend keeps running)."
   tail -n 20 -F "$UVICORN_LOG" 2>/dev/null &
-  local tpid=$! spid
+  local tpid=$! spid down=0
   trap 'kill "$tpid" 2>/dev/null; exit 0' INT TERM
   while true; do
     echo
     printf '[%s] ' "$(date '+%H:%M:%S')"
     verdict_line
+    if is_healthy && is_ready; then
+      down=0
+    else
+      down=$((down + 1))
+      if [ "$stay" -eq 0 ] && [ "$down" -ge 2 ]; then
+        echo "Backend is down — no syncer running. Follower exiting (use './joco.sh logs -f --stay' to keep watching)."
+        kill "$tpid" 2>/dev/null
+        exit 0
+      fi
+    fi
     sleep 15 &
     spid=$!
     wait "$spid" 2>/dev/null
@@ -241,7 +253,7 @@ cmd_logs_follow() {
 
 cmd_logs() {
   case "${1:-}" in
-    -f|--follow) cmd_logs_follow; return ;;
+    -f|--follow) cmd_logs_follow "${2:-}"; return ;;
   esac
   echo "=== $UVICORN_LOG (last 40) ==="
   tail -n 40 "$UVICORN_LOG" 2>/dev/null || echo "no log yet"
@@ -254,7 +266,7 @@ case "${1:-}" in
   start) cmd_start ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
-  logs) cmd_logs "${2:-}" ;;
+  logs) cmd_logs "${2:-}" "${3:-}" ;;
   _watch) watch_loop ;;
   *)
     echo "Usage: ./joco.sh {start|stop|status|logs} [options]"
@@ -262,7 +274,7 @@ case "${1:-}" in
     echo "  stop          — stop backend + watchdog (frees port $PORT)"
     echo "  status        — show port, health, ready, screens + verdict"
     echo "  logs          — tail uvicorn + watchdog logs"
-    echo "  logs -f       — follow uvicorn log with a live ACTIVE/DOWN heartbeat (15s)"
+    echo "  logs -f       — follow uvicorn log with a live ACTIVE/DOWN heartbeat (15s; exits when backend is down, add --stay to keep watching)"
     exit 1
     ;;
 esac

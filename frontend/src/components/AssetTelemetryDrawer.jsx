@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Bike, Gauge, ScrollText, ShieldCheck, TriangleAlert } from "lucide-react";
+import BikeTrail from "./BikeTrail.jsx";
+import { parseUtc } from "../utils/geo.js";
 
 const API_BASE = "/api/v1";
 
-const RENTAL_COLS = "104px minmax(150px, 1fr) 136px 110px 92px";
+const RENTAL_COLS = "132px minmax(150px, 1.5fr) 116px 108px 104px";
 const ACTIVITY_COLS = "112px 1fr 82px minmax(180px, 1.4fr)";
 
 /**
@@ -57,6 +59,45 @@ function formatRentalDate(iso) {
   });
 }
 
+function rentalDatePart(iso) {
+  if (!iso) return "—";
+  const d = new Date(/Z$|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z");
+  return d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+}
+
+function rentalTimePart(iso) {
+  if (!iso) return "";
+  const d = new Date(/Z$|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z");
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function rentalStatusLabel(status) {
+  const v = (status || "").toUpperCase();
+  if (v === "COMPLETED") return { label: "Completed", color: "var(--jo-muted)" };
+  if (v === "ACTIVE") return { label: "Active", color: "var(--jo-success-bright)" };
+  if (v.startsWith("RESERVATION")) return { label: "Reserved", color: "var(--jo-info-bright)" };
+  if (v.startsWith("CANCEL")) return { label: "Cancelled", color: "var(--jo-warning)" };
+  return { label: status || "—", color: "var(--jo-muted)" };
+}
+
+function FetchFailed({ onRetry }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", padding: "40px 20px", textAlign: "center" }}>
+      <span style={{ fontSize: "18px" }}>⚠️</span>
+      <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--jo-warning)" }}>Fetch failed</span>
+      <span style={{ fontSize: "11px", color: "var(--jo-subtle)", maxWidth: "320px" }}>
+        Backend unreachable — the data may exist, we just couldn't load it.
+      </span>
+      <button
+        onClick={onRetry}
+        style={{ marginTop: "2px", padding: "6px 14px", borderRadius: "9px", border: "1px solid var(--jo-border-strong)", background: "var(--jo-surface-2)", color: "var(--jo-fg-strong)", fontSize: "11px", fontWeight: 700, cursor: "pointer" }}
+      >
+        Retry
+      </button>
+    </div>
+  );
+}
+
 export default function AssetTelemetryDrawer(props) {
   const bike = props.selectedBike || props.bike || props.asset;
   const onClose = props.onClose || props.closeDrawer || (() => {});
@@ -81,6 +122,7 @@ export default function AssetTelemetryDrawer(props) {
   };
 
   const [activeTab, setActiveTab] = useState("telemetry");
+  const trailRef = useRef(null);
   const [expandedRental, setExpandedRental] = useState(null);
   const [expandedActivity, setExpandedActivity] = useState(null);
 
@@ -97,6 +139,12 @@ export default function AssetTelemetryDrawer(props) {
 
   const [damages, setDamages] = useState([]);
   const [loadingDamages, setLoadingDamages] = useState(false);
+
+  const [rentalsError, setRentalsError] = useState(false);
+  const [activityError, setActivityError] = useState(false);
+  const [damagesError, setDamagesError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [trends, setTrends] = useState(null);
 
   // Reset state when bike changes
   useEffect(() => {
@@ -122,13 +170,19 @@ export default function AssetTelemetryDrawer(props) {
   // Fetch activity stream when the tab is active
   useEffect(() => {
     if (!bike?.id || activeTab !== "activity") return;
+    let cancelled = false;
     setLoadingActivity(true);
+    setActivityError(false);
     fetch(`${API_BASE}/vehicles/${bike.id}/activity?limit=50`)
-      .then((res) => (res.ok ? res.json() : { timeline: [] }))
-      .then((data) => setActivity(data.timeline || []))
-      .catch(() => setActivity([]))
-      .finally(() => setLoadingActivity(false));
-  }, [bike?.id, activeTab]);
+      .then((res) => {
+        if (!res.ok) throw new Error(`http ${res.status}`);
+        return res.json();
+      })
+      .then((data) => { if (!cancelled) setActivity(data.timeline || []); })
+      .catch(() => { if (!cancelled) { setActivity([]); setActivityError(true); } })
+      .finally(() => { if (!cancelled) setLoadingActivity(false); });
+    return () => { cancelled = true; };
+  }, [bike?.id, activeTab, reloadKey]);
 
   // Fetch per-bike rental history when the tab is active (newest page)
   useEffect(() => {
@@ -137,19 +191,23 @@ export default function AssetTelemetryDrawer(props) {
     setLoadingRentals(true);
     setRentals([]);
     setRentalsHasMore(false);
+    setRentalsError(false);
 
     fetch(`${API_BASE}/vehicles/${bike.id}/rentals?limit=50&offset=0&refresh=true`)
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (!res.ok) throw new Error(`http ${res.status}`);
+        return res.json();
+      })
       .then((data) => {
         if (cancelled) return;
         setRentals(data && Array.isArray(data.items) ? data.items : []);
         setRentalsHasMore(Boolean(data && data.has_more));
       })
-      .catch(() => { if (!cancelled) setRentals([]); })
+      .catch(() => { if (!cancelled) { setRentals([]); setRentalsError(true); } })
       .finally(() => { if (!cancelled) setLoadingRentals(false); });
 
     return () => { cancelled = true; };
-  }, [bike?.id, activeTab]);
+  }, [bike?.id, activeTab, reloadKey]);
 
   const loadMoreRentals = async () => {
     if (!bike?.id || loadingRentals || loadingMoreRentals || !rentalsHasMore) return;
@@ -181,10 +239,12 @@ export default function AssetTelemetryDrawer(props) {
     if (!bike?.id || activeTab !== "damages") return;
     let cancelled = false;
     setLoadingDamages(true);
+    setDamagesError(false);
 
     const load = async (refresh) => {
       const res = await fetch(`${API_BASE}/vehicles/${bike.id}/damages?refresh=${refresh}`);
-      return res.ok ? res.json() : [];
+      if (!res.ok) throw new Error(`http ${res.status}`);
+      return res.json();
     };
 
     (async () => {
@@ -195,12 +255,24 @@ export default function AssetTelemetryDrawer(props) {
         }
         if (!cancelled) setDamages(Array.isArray(data) ? data : []);
       } catch (e) {
-        if (!cancelled) setDamages([]);
+        if (!cancelled) { setDamages([]); setDamagesError(true); }
       } finally {
         if (!cancelled) setLoadingDamages(false);
       }
     })();
 
+    return () => { cancelled = true; };
+  }, [bike?.id, activeTab, reloadKey]);
+
+  // Reliability trend (week-over-week command failures) for the Activity tab
+  useEffect(() => {
+    if (!bike?.id || activeTab !== "activity") return;
+    let cancelled = false;
+    setTrends(null);
+    fetch(`${API_BASE}/ops/bike-trends/${bike.id}?weeks=4`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled) setTrends(d); })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [bike?.id, activeTab]);
 
@@ -302,25 +374,20 @@ export default function AssetTelemetryDrawer(props) {
   };
 
   return (
-    <div style={{
+    <div className="jo-glass-veil" style={{
       position: "fixed",
       inset: 0,
       zIndex: 60,
       display: "flex",
-      justifyContent: "flex-end",
-      backgroundColor: "rgba(0, 0, 0, 0.75)",
-      backdropFilter: "blur(6px)"
+      justifyContent: "flex-end"
     }}>
-      <div style={{
+      <div className="jo-sheet" style={{
         width: "100%",
         maxWidth: "700px",
-        backgroundColor: "#1c1b1a",
-        borderLeft: "1px solid rgba(206, 205, 195, 0.1)",
         padding: "24px",
         display: "flex",
         flexDirection: "column",
         justifyContent: "space-between",
-        boxShadow: "-10px 0 30px rgba(0,0,0,0.8)",
         overflowY: "auto"
       }}
         onScroll={handleDrawerScroll}
@@ -486,6 +553,8 @@ export default function AssetTelemetryDrawer(props) {
             <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
               {loadingRentals ? (
                 <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>Loading rentals…</div>
+              ) : rentalsError ? (
+                <FetchFailed onRetry={() => setReloadKey((k) => k + 1)} />
               ) : rentals.length === 0 ? (
                 <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>No rentals on record for this bike.</div>
               ) : (
@@ -495,7 +564,6 @@ export default function AssetTelemetryDrawer(props) {
                   </div>
                   {rentals.map((r) => {
                     const open = expandedRental === r.id;
-                    const active = r.status === "ACTIVE";
                     return (
                       <div key={r.id}>
                         <div
@@ -503,25 +571,32 @@ export default function AssetTelemetryDrawer(props) {
                           onClick={() => setExpandedRental(open ? null : r.id)}
                           style={{ gridTemplateColumns: RENTAL_COLS, border: "none", borderTop: "1px solid var(--jo-border)", borderRadius: 0, background: open ? "var(--jo-surface-2)" : "transparent", cursor: "pointer" }}
                         >
-                          <span className="jo-mono" style={{ fontSize: "10.5px", color: "var(--jo-subtle)", whiteSpace: "nowrap" }}>{formatRentalDate(r.started_at)}</span>
-                          <span style={{ minWidth: 0 }}>
-                            <span style={{ display: "block", fontSize: "12px", color: "var(--jo-fg-strong)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <span style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "1px", lineHeight: 1.25 }}>
+                            <span className="jo-mono" style={{ fontSize: "10.5px", color: "var(--jo-subtle)", whiteSpace: "nowrap" }}>{rentalDatePart(r.started_at)}</span>
+                            <span className="jo-mono" style={{ fontSize: "10px", color: "var(--jo-faint)", whiteSpace: "nowrap" }}>{rentalTimePart(r.started_at)}</span>
+                          </span>
+                          <span style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "1px", lineHeight: 1.25 }}>
+                            <span style={{ fontSize: "12px", color: "var(--jo-fg-strong)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                               {r.customer_name || (r.customer_id ? `Customer #${r.customer_id}` : "Unknown")}
                             </span>
                             {r.customer_email && (
-                              <span style={{ display: "block", fontSize: "10px", color: "var(--jo-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.customer_email}</span>
+                              <span style={{ fontSize: "10px", color: "var(--jo-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.customer_email}</span>
                             )}
                           </span>
-                          <span style={{ fontSize: "10.5px", color: "var(--jo-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <span style={{ minWidth: 0, fontSize: "10.5px", color: "var(--jo-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {r.pass_name || "—"}
                           </span>
-                          <span className="jo-mono" style={{ fontSize: "11px", color: "var(--jo-muted)", whiteSpace: "nowrap" }}>
-                            {r.duration_minutes != null ? `${r.duration_minutes}m` : "—"}
-                            {r.distance_meters != null ? ` · ${(r.distance_meters / 1000).toFixed(2)} km` : ""}
+                          <span style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "1px", lineHeight: 1.25 }}>
+                            <span className="jo-mono" style={{ fontSize: "11px", color: "var(--jo-fg)", whiteSpace: "nowrap" }}>
+                              {r.duration_minutes != null ? `${r.duration_minutes} min` : "—"}
+                            </span>
+                            <span className="jo-mono" style={{ fontSize: "10px", color: "var(--jo-faint)", whiteSpace: "nowrap" }}>
+                              {r.distance_meters != null ? `${(Math.abs(r.distance_meters) / 1000).toFixed(1)} km` : "—"}
+                            </span>
                           </span>
-                          <span style={{ display: "flex", gap: "4px", justifySelf: "start" }}>
-                            <span className="jo-badge" style={{ color: active ? "var(--jo-success-bright)" : "var(--jo-muted)" }}>
-                              {active ? "Active" : r.status === "COMPLETED" ? "Completed" : r.status}
+                          <span style={{ minWidth: 0, display: "flex", gap: "4px", alignItems: "center", overflow: "hidden" }}>
+                            <span className="jo-badge" title={r.status} style={{ color: rentalStatusLabel(r.status).color, overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {rentalStatusLabel(r.status).label}
                             </span>
                             {r.late_fee && <span className="jo-badge" style={{ color: "var(--jo-warning)" }}>Late</span>}
                           </span>
@@ -533,7 +608,7 @@ export default function AssetTelemetryDrawer(props) {
                               ["Status", r.status],
                               ["Pass", r.pass_name ? `${r.pass_name}${r.pass_type ? ` · ${r.pass_type}` : ""}` : "—"],
                               ["Duration", r.duration_minutes != null ? `${r.duration_minutes} min` : "—"],
-                              ["Distance", r.distance_meters != null ? `${(r.distance_meters / 1000).toFixed(2)} km` : "—"],
+                              ["Distance", r.distance_meters != null ? `${(Math.abs(r.distance_meters) / 1000).toFixed(2)} km` : "—"],
                               ["Overage", r.overage_total > 0 ? `USD ${Number(r.overage_total).toFixed(2)}` : "—"],
                               ["Late fee", r.late_fee ? (r.late_fee_charged_at ? formatRentalDate(r.late_fee_charged_at) : "charged") : "—"],
                               ["Start", r.start_station_address || (r.start_station_id ? `Station #${r.start_station_id}` : r.start ? `${r.start.lat?.toFixed(4)}, ${r.start.lng?.toFixed(4)}` : "—")],
@@ -566,6 +641,8 @@ export default function AssetTelemetryDrawer(props) {
                 <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
                   Loading damage reports...
                 </div>
+              ) : damagesError ? (
+                <FetchFailed onRetry={() => setReloadKey((k) => k + 1)} />
               ) : damages.length === 0 ? (
                 <div style={{ textAlign: "center", padding: "40px", color: "#9b9587", fontSize: "12px" }}>
                   No damage reports on record for this bike.
@@ -623,12 +700,36 @@ export default function AssetTelemetryDrawer(props) {
 
           {/* ============ ACTIVITY TAB ============ */}
           {activeTab === "activity" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {trends && (
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", padding: "8px 12px", border: "1px solid var(--jo-border)", borderRadius: "10px", background: "var(--jo-surface)" }}>
+                  <span style={{ fontSize: "9.5px", textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--jo-faint)" }}>Reliability · 4w</span>
+                  <div style={{ display: "flex", alignItems: "flex-end", gap: "4px", height: "26px" }}>
+                    {trends.series.map((s, i) => (
+                      <span
+                        key={i}
+                        title={`${s.week_start.slice(0, 10)} · ${s.failures} failures / ${s.commands} commands`}
+                        style={{ width: "12px", height: `${Math.max(3, Math.min(26, s.failures * 4))}px`, background: s.failures ? "var(--jo-warning)" : "var(--jo-surface-3)", borderRadius: "2px" }}
+                      />
+                    ))}
+                  </div>
+                  <span style={{ fontSize: "11px", color: "var(--jo-muted)" }}>
+                    {trends.series[trends.series.length - 1]?.failures || 0} fails / {trends.series[trends.series.length - 1]?.commands || 0} cmds this wk
+                  </span>
+                  <span className="jo-badge" style={{ marginLeft: "auto", color: trends.trend === "worsening" ? "var(--jo-danger-bright)" : trends.trend === "improving" ? "var(--jo-success-bright)" : "var(--jo-muted)" }}>
+                    {trends.trend}
+                  </span>
+                </div>
+              )}
+              <BikeTrail ref={trailRef} bike={bike} battery={bike?.battery_pct} />
             <div className="jo-panel" style={{ overflow: "hidden" }}>
               <div className="jo-thead" style={{ gridTemplateColumns: ACTIVITY_COLS, padding: "9px 12px", background: "var(--jo-surface-2)", position: "sticky", top: 0, zIndex: 1 }}>
                 <span>Time</span><span>Event</span><span>Actor</span><span>Detail</span>
               </div>
               {loadingActivity ? (
                 <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>Loading activity stream…</div>
+              ) : activityError ? (
+                <FetchFailed onRetry={() => setReloadKey((k) => k + 1)} />
               ) : activity.length === 0 ? (
                 <div style={{ textAlign: "center", padding: "40px", color: "var(--jo-subtle)", fontSize: "12px" }}>No activity recorded.</div>
               ) : (
@@ -638,11 +739,19 @@ export default function AssetTelemetryDrawer(props) {
                     <div key={ev.id}>
                       <div
                         className="jo-row"
-                        onClick={() => setExpandedActivity(open ? null : ev.id)}
+                        onClick={() => {
+                          setExpandedActivity(open ? null : ev.id);
+                          trailRef.current?.focusTime(ev.source_timestamp);
+                        }}
                         style={{ gridTemplateColumns: ACTIVITY_COLS, border: "none", borderTop: "1px solid var(--jo-border)", borderRadius: 0, background: open ? "var(--jo-surface-2)" : "transparent", cursor: "pointer" }}
                       >
                         <span className="jo-mono" style={{ fontSize: "10.5px", color: "var(--jo-subtle)", whiteSpace: "nowrap" }}>
-                          {new Date(ev.source_timestamp).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                          {(() => {
+                            const d = parseUtc(ev.source_timestamp);
+                            return d
+                              ? d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+                              : "—";
+                          })()}
                         </span>
                         <span style={{ fontSize: "11px", fontWeight: 600, color: ev.badge_color || "var(--jo-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {ev.title}
@@ -662,7 +771,7 @@ export default function AssetTelemetryDrawer(props) {
                           {[
                             ["Event", ev.event_type],
                             ["Actor", ev.actor_type],
-                            ["Time", new Date(ev.source_timestamp).toLocaleString()],
+                            ["Time", (() => { const d = parseUtc(ev.source_timestamp); return d ? d.toLocaleString() : "—"; })()],
                             ["Rental", ev.rental_id ? `#${ev.rental_id}` : "—"],
                             ["Station", ev.station_id ? `#${ev.station_id}` : "—"],
                             ["Port", ev.port_id || "—"],
@@ -680,6 +789,7 @@ export default function AssetTelemetryDrawer(props) {
                   );
                 })
               )}
+            </div>
             </div>
           )}
 

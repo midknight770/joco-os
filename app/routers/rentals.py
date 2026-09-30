@@ -1,0 +1,213 @@
+# app/routers/rentals.py
+"""Rental endpoints: the live feed, paged rental lists, per-rental detail and
+per-bike rental history."""
+import logging
+from datetime import datetime
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.models import Bike, Customer, Rental
+from app.services.api_shared import (
+    broadcast_event,
+    cache_get as _cache_get,
+    cache_set as _cache_set,
+    serialize_rental as _serialize_rental,
+)
+from app.services.legacy_syncer import LegacyFleetSyncer
+
+logger = logging.getLogger("joco.rentals")
+
+router = APIRouter(tags=["Rentals"])
+
+
+@router.get("/api/v1/rentals/active", status_code=status.HTTP_200_OK, tags=["Rentals"])
+async def get_active_rentals(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(
+        select(Rental).where(Rental.status == "ACTIVE").order_by(desc(Rental.started_at))
+    )
+    return [_serialize_rental(r) for r in result.scalars().all()]
+
+
+@router.get("/api/v1/rentals/feed", status_code=status.HTTP_200_OK, tags=["Rentals"])
+async def get_rentals_feed(limit: int = 50, db: AsyncSession = Depends(get_db)):
+    """The latest rentals as they happen: ACTIVE first, then newest starts.
+    Enriched with bike name, customer name/email, and a live duration for
+    active trips — the supervisor's real-time rentals feed."""
+    limit = min(max(limit, 1), 200)
+    cache_key = f"rentals-feed:{limit}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    result = await db.execute(
+        select(Rental)
+        .order_by(desc(Rental.status == "ACTIVE"), desc(Rental.started_at))
+        .limit(limit)
+    )
+    rentals = result.scalars().all()
+
+    bike_ids = {r.bike_id for r in rentals if r.bike_id}
+    cust_ids = {r.customer_id for r in rentals if r.customer_id}
+    bikes = {}
+    if bike_ids:
+        bikes = {
+            b.id: b for b in
+            (await db.execute(select(Bike).where(Bike.id.in_(list(bike_ids))))).scalars().all()
+        }
+    customers = {}
+    if cust_ids:
+        customers = {
+            c.id: c for c in
+            (await db.execute(select(Customer).where(Customer.id.in_(list(cust_ids))))).scalars().all()
+        }
+
+    true_active = (
+        await db.execute(
+            select(func.count()).select_from(Rental).where(Rental.status == "ACTIVE")
+        )
+    ).scalar() or 0
+    now = datetime.utcnow()
+    items = []
+    for r in rentals:
+        item = _serialize_rental(r)
+        b = bikes.get(r.bike_id)
+        c = customers.get(r.customer_id)
+        item["bike_name"] = b.name if b else None
+        item["customer_name"] = " ".join(
+            x for x in [(c.first_name if c else None), (c.last_name if c else None)] if x
+        ) or None
+        item["customer_email"] = c.email if c else None
+        if r.status == "ACTIVE":
+            item["duration_minutes_live"] = (
+                int((now - r.started_at).total_seconds() // 60) if r.started_at else None
+            )
+        else:
+            item["duration_minutes_live"] = r.duration_minutes
+        items.append(item)
+
+    return _cache_set(cache_key, {
+        "active_count": true_active,
+        "page_active_count": sum(1 for r in rentals if r.status == "ACTIVE"),
+        "generated_at": now.isoformat(),
+        "items": items,
+    })
+
+
+@router.get("/api/v1/rentals", status_code=status.HTTP_200_OK, tags=["Rentals"])
+async def list_rentals(
+    status_filter: Optional[str] = None,
+    bike_id: Optional[int] = None,
+    customer_id: Optional[int] = None,
+    limit: int = 100,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(Rental)
+        .order_by(desc(Rental.started_at))
+        .limit(min(limit, 500))
+        .offset(offset)
+    )
+    if status_filter:
+        stmt = stmt.where(Rental.status == status_filter.upper())
+    if bike_id:
+        stmt = stmt.where(Rental.bike_id == bike_id)
+    if customer_id:
+        stmt = stmt.where(Rental.customer_id == customer_id)
+
+    result = await db.execute(stmt)
+    return [_serialize_rental(r) for r in result.scalars().all()]
+
+
+@router.get("/api/v1/rentals/{rental_id}", status_code=status.HTTP_200_OK, tags=["Rentals"])
+async def get_rental(rental_id: int, db: AsyncSession = Depends(get_db)):
+    rental = await db.get(Rental, rental_id)
+    if not rental:
+        raise HTTPException(status_code=404, detail="Rental not found")
+    data = _serialize_rental(rental)
+    track = await db.get(RentalTrack, rental_id)
+    data["polyline"] = track.polyline if track else None
+    return data
+
+
+@router.get("/api/v1/vehicles/{bike_id}/rentals", status_code=status.HTTP_200_OK, tags=["Rentals"])
+async def get_vehicle_rentals(
+    bike_id: int,
+    limit: int = 50,
+    offset: int = 0,
+    refresh: bool = True,
+    db: AsyncSession = Depends(get_db),
+):
+    limit = min(limit, 200)
+
+    if refresh:
+        try:
+            await LegacyFleetSyncer.sync_vehicle_rentals(
+                db, bike_id, max_pages=10, resume=False, broadcast_callback=broadcast_event
+            )
+        except Exception:
+            pass
+
+    async def local_count():
+        return (
+            await db.execute(
+                select(func.count()).select_from(Rental).where(Rental.bike_id == bike_id)
+            )
+        ).scalar() or 0
+
+    count = await local_count()
+    needed = offset + limit
+    attempts = 0
+    while count < needed and attempts < 3:
+        try:
+            res = await LegacyFleetSyncer.sync_vehicle_rentals(
+                db, bike_id, max_pages=5, resume=True, broadcast_callback=broadcast_event
+            )
+        except Exception:
+            break
+        if res.get("done") or res.get("exhausted") or res.get("synced", 0) == 0:
+            break
+        count = await local_count()
+        attempts += 1
+
+    result = await db.execute(
+        select(Rental)
+        .where(Rental.bike_id == bike_id)
+        .order_by(desc(Rental.started_at))
+        .limit(limit)
+        .offset(offset)
+    )
+    rentals = result.scalars().all()
+
+    cust_ids = {r.customer_id for r in rentals if r.customer_id}
+    customers = {}
+    if cust_ids:
+        rows = (await db.execute(select(Customer).where(Customer.id.in_(cust_ids)))).scalars().all()
+        customers = {c.id: c for c in rows}
+
+    out = []
+    for r in rentals:
+        c = customers.get(r.customer_id)
+        name = " ".join(
+            x for x in [
+                (c.first_name if c else None),
+                (c.last_name if c else None),
+            ] if x
+        ) or None
+        item = _serialize_rental(r)
+        item["customer_name"] = name
+        item["customer_email"] = c.email if c else None
+        out.append(item)
+
+    return {
+        "bike_id": bike_id,
+        "total_local": count,
+        "limit": limit,
+        "offset": offset,
+        "has_more": len(out) == limit,
+        "items": out,
+    }

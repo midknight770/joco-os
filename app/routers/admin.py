@@ -1,0 +1,116 @@
+# app/routers/admin.py
+"""Admin / maintenance endpoints: on-demand sync jobs, the background
+full-sync trigger, and local recompute helpers."""
+import asyncio
+import logging
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.models import Bike
+from app.services.api_shared import (
+    FULL_SYNC_STATE as _full_sync_state,
+    broadcast_event,
+    run_full_sync as _run_full_sync,
+)
+from app.services.legacy_syncer import LegacyFleetSyncer
+
+logger = logging.getLogger("joco.admin")
+
+router = APIRouter(prefix="/api/v1/admin", tags=["Admin"])
+
+
+@router.post("/sync-damages", tags=["Admin"])
+async def admin_sync_damages(max_vehicles: int = 200, db: AsyncSession = Depends(get_db)):
+    return await LegacyFleetSyncer.sync_all_damages(db, max_vehicles)
+
+
+@router.post("/sync-rentals-delta", tags=["Admin"])
+async def admin_sync_rentals_delta(db: AsyncSession = Depends(get_db)):
+    return await LegacyFleetSyncer.sync_rentals_delta(db)
+
+
+@router.post("/sync-rentals-backfill", tags=["Admin"])
+async def admin_sync_rentals_backfill(days: int = 30, db: AsyncSession = Depends(get_db)):
+    return await LegacyFleetSyncer.sync_rentals_backfill(db, days)
+
+
+@router.post("/sync-customers-backfill", tags=["Admin"])
+async def admin_sync_customers_backfill(
+    pages: int = 100,
+    restart: bool = False,
+    db: AsyncSession = Depends(get_db),
+):
+    """Force the customer/user directory catch-up from legacy.
+
+    ``pages`` bounds the sweep (200 customers per page). ``restart=true``
+    clears the saved cursor and re-walks from the newest updatedAt — safe
+    because every row is upserted."""
+    return await LegacyFleetSyncer.sync_customers_backfill(
+        db, max_pages=max(1, pages), restart=restart
+    )
+
+
+@router.post("/full-sync", tags=["Admin"])
+async def admin_full_sync():
+    """Manually trigger a full telemetry reconciliation from legacy (all
+    vehicles, event stream catch-up, station detail, flag events, customer
+    backfill, prunes + audit). Runs in the background so the request returns
+    immediately; poll /api/v1/admin/full-sync/status for completion."""
+    if _full_sync_state["running"]:
+        return {
+            "status": "already_running",
+            "started_at": _full_sync_state["started_at"],
+        }
+    _full_sync_state.update({
+        "running": True,
+        "started_at": datetime.utcnow().isoformat(),
+        "finished_at": None,
+        "error": None,
+        "result": None,
+    })
+    asyncio.create_task(_run_full_sync())
+    await broadcast_event("FULL_SYNC_STARTED", {"timestamp": _full_sync_state["started_at"]})
+    return {"status": "started", "started_at": _full_sync_state["started_at"]}
+
+
+@router.get("/full-sync/status", tags=["Admin"])
+async def admin_full_sync_status():
+    return _full_sync_state
+
+
+@router.post("/sync-history/{bike_id}")
+async def sync_bike_history(bike_id: int, days_back: int = 1, db: AsyncSession = Depends(get_db)):
+    result = await LegacyFleetSyncer.sync_rental_history(db, bike_id, days_back)
+    return result
+
+
+@router.post("/sync-all-histories")
+async def sync_all_histories(days_back: int = 1, db: AsyncSession = Depends(get_db)):
+    result = await LegacyFleetSyncer.sync_all_rental_histories(db, days_back)
+    return result
+
+
+@router.post("/force-vehicle-sync")
+async def force_vehicle_sync(db: AsyncSession = Depends(get_db)):
+    try:
+        await LegacyFleetSyncer._sync_all_vehicles(db)
+        return {"status": "Full vehicle sync completed successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/recalculate-availability")
+async def recalculate_availability(db: AsyncSession = Depends(get_db)):
+    from app.services.reconciler import reconcile_bike
+    result = await db.execute(select(Bike))
+    bikes = result.scalars().all()
+    count = 0
+    for bike in bikes:
+        await reconcile_bike(bike)
+        count += 1
+    await db.commit()
+    return {"status": f"Recalculated is_available for {count} bikes"}

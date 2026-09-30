@@ -69,15 +69,14 @@ export default function UserDrawer({ user, onClose, onSelectBike }) {
   };
 
   return (
-    <div style={{
+    <div className="jo-glass-veil" style={{
       position: 'fixed', inset: 0, zIndex: 64, display: 'flex',
-      justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
+      justifyContent: 'flex-end',
     }}>
-      <div style={{
-        width: '100%', maxWidth: '560px', backgroundColor: '#1c1b1a',
-        borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
+      <div className="jo-sheet" style={{
+        width: '100%', maxWidth: '560px', padding: '24px',
         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-        boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
+        overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
           <div style={{

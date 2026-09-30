@@ -5,6 +5,7 @@ import {
   TrendingUp,
   TriangleAlert,
   Film,
+  DollarSign,
 } from 'lucide-react';
 
 import { formatWhen, darkTile, gmapsLink } from '../utils/geo.js';
@@ -26,19 +27,48 @@ const STATE_COLORS = {
   IDLE: '#575653',
 };
 
+// Human labels for the estimator's internal state keys. The raw key stays on
+// the title attribute so nothing is lost, but the UI never shows
+// FLAGGED_SERVICE_ON_SITE to a supervisor.
+const STATE_LABELS = {
+  RENTABLE: 'Rentable',
+  IN_TRANSIT: 'In Transit',
+  FLAGGED_COLLECT: 'Collect',
+  FLAGGED_INSPECT: 'Inspect',
+  FLAGGED_SERVICE_ON_SITE: 'Service On Site',
+  ADMIN_DOCKED: 'Admin Docked',
+  DOCKED_UNRENTABLE: 'Docked',
+  LOST_SUSPECT: 'Lost?',
+  ABANDONED_SUSPECT: 'Abandoned?',
+  IDLE_UNDOCKED: 'Idle · Undocked',
+  OFFLINE: 'Offline',
+  IDLE: 'Idle',
+};
+
+const stateLabel = (s) => STATE_LABELS[s] || s || '—';
+
 const VIEWS = [
   ['states', Brain, 'States'],
   ['sla', Clock, 'SLA'],
   ['forecast', TrendingUp, 'Forecast'],
   ['anomalies', TriangleAlert, 'Anomalies'],
+  ['economics', DollarSign, 'Economics'],
   ['replay', Film, 'Replay'],
 ];
 
-const STATES_COLS = '104px 168px 62px 66px 62px 1fr 82px';
+const STATES_COLS = '104px 156px 50px 50px 54px 58px 1fr 36px';
+
+function fmtEta(min) {
+  if (min == null) return '—';
+  if (min < 60) return `${min}m`;
+  const h = Math.floor(min / 60);
+  return `${h}h ${min % 60}m`;
+}
 const SLA_COLS = '104px 132px 66px 1fr 92px 82px';
 const FORECAST_COLS = '1fr 150px 78px 128px 66px 82px';
 const ANOM_COLS = '104px 160px 66px 1fr 82px';
 const REPLAY_COLS = '150px 176px 1fr 120px';
+const ECON_COLS = '104px 118px 66px 80px 84px 84px 82px';
 
 function RowTable({ headers, columns, rows, rowKey, renderCells, selectedKey, onSelect, empty }) {
   return (
@@ -149,6 +179,8 @@ export default function OpsIntel({ onSelectBike }) {
   const [replay, setReplay] = useState(null);
   const [replayEvent, setReplayEvent] = useState(null);
   const [replaying, setReplaying] = useState(false);
+  const [etaById, setEtaById] = useState({});
+  const [economics, setEconomics] = useState(null);
 
   useEffect(() => { setSelected(null); }, [view]);
 
@@ -175,6 +207,23 @@ export default function OpsIntel({ onSelectBike }) {
   useEffect(() => {
     if (view !== 'anomalies') return;
     fetch(`${API_BASE}/insights/fleet`).then((r) => (r.ok ? r.json() : null)).then(setFleet).catch(() => {});
+  }, [view]);
+
+  useEffect(() => {
+    if (view !== 'states') return;
+    fetch(`${API_BASE}/ops/battery-eta`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const m = {};
+        for (const row of d?.items || []) m[row.bike_id] = row;
+        setEtaById(m);
+      })
+      .catch(() => {});
+  }, [view]);
+
+  useEffect(() => {
+    if (view !== 'economics') return;
+    fetch(`${API_BASE}/ops/economics?days=30`).then((r) => (r.ok ? r.json() : null)).then(setEconomics).catch(() => {});
   }, [view]);
 
   const total = bikes?.total || fleet?.total || 0;
@@ -265,9 +314,9 @@ export default function OpsIntel({ onSelectBike }) {
                     All <span style={{ color: 'var(--jo-faint)' }}>{total}</span>
                   </button>
                   {segments.map(([s, n]) => (
-                    <button key={s} className="jo-chip" data-active={stateFilter === s} onClick={() => setStateFilter(stateFilter === s ? 'ALL' : s)}>
+                    <button key={s} className="jo-chip" data-active={stateFilter === s} title={s} onClick={() => setStateFilter(stateFilter === s ? 'ALL' : s)}>
                       <span style={{ width: 7, height: 7, borderRadius: '50%', background: STATE_COLORS[s] || '#6f6e69' }} />
-                      {s} <span style={{ color: 'var(--jo-faint)' }}>{n}</span>
+                      {stateLabel(s)} <span style={{ color: 'var(--jo-faint)' }}>{n}</span>
                     </button>
                   ))}
                 </div>
@@ -281,7 +330,7 @@ export default function OpsIntel({ onSelectBike }) {
               </div>
 
               <RowTable
-                headers={['Bike', 'Believed state', 'Conf', 'Health', 'Battery', 'Anomalies', '']}
+                headers={['Bike', 'Believed state', 'Conf', 'Health', 'Battery', 'ETA', 'Issues', '']}
                 columns={STATES_COLS}
                 rows={bikes?.items || []}
                 rowKey={(b) => b.bike_id}
@@ -293,17 +342,39 @@ export default function OpsIntel({ onSelectBike }) {
                   return (
                     <>
                       <span className="jo-mono" style={{ color: 'var(--jo-fg-strong)', fontSize: '12px' }}>{b.bike_name}</span>
-                      <span style={{ justifySelf: 'start' }}>
-                        <span className="jo-badge" style={{ color, background: 'var(--jo-surface-2)' }}>{b.believed_state}</span>
+                      <span style={{ justifySelf: 'start', minWidth: 0, width: '100%', overflow: 'hidden' }}>
+                        <span
+                          className="jo-badge"
+                          title={b.believed_state}
+                          style={{
+                            color,
+                            background: 'var(--jo-surface-2)',
+                            maxWidth: '100%',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {stateLabel(b.believed_state)}
+                        </span>
                       </span>
                       <span className="jo-mono" style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{Math.round((b.confidence || 0) * 100)}%</span>
                       <span className="jo-mono" style={{ fontSize: '11px', color: b.health_score < 60 ? 'var(--jo-danger-bright)' : 'var(--jo-muted)' }}>{b.health_score}</span>
                       <span className="jo-mono" style={{ fontSize: '11px', color: (b.battery_pct ?? 100) < 20 ? 'var(--jo-danger-bright)' : 'var(--jo-muted)' }}>{b.battery_pct ?? '—'}%</span>
-                      <span style={{ fontSize: '10px', color: 'var(--jo-warning)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {(() => {
+                        const eta = etaById[b.bike_id];
+                        const urgent = eta && eta.eta_min != null && eta.eta_min <= 30;
+                        return (
+                          <span className="jo-mono" title={eta?.moving ? 'moving — live speed' : 'parked — estimated at 15 km/h'} style={{ fontSize: '11px', color: urgent ? 'var(--jo-danger-bright)' : 'var(--jo-muted)' }}>
+                            {eta ? fmtEta(eta.eta_min) : '—'}
+                          </span>
+                        );
+                      })()}
+                      <span style={{ minWidth: 0, fontSize: '10px', color: 'var(--jo-warning)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {(b.anomalies || []).join(' · ') || '—'}
                       </span>
-                      <button className="jo-btn jo-btn-ghost" style={{ padding: '3px 8px', fontSize: '10px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(b.bike_id); }}>
-                        Telemetry
+                      <button className="jo-btn jo-btn-ghost" title="Open telemetry" style={{ padding: '2px 7px', fontSize: '11px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(b.bike_id); }}>
+                        ›
                       </button>
                     </>
                   );
@@ -449,7 +520,7 @@ export default function OpsIntel({ onSelectBike }) {
                 renderCells={(b) => (
                   <>
                     <span className="jo-mono" style={{ color: 'var(--jo-fg-strong)', fontSize: '12px' }}>{b.bike_name}</span>
-                    <span style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{b.believed_state}</span>
+                    <span style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{stateLabel(b.believed_state)}</span>
                     <span className="jo-mono" style={{ fontSize: '11px', color: b.health_score < 60 ? 'var(--jo-danger-bright)' : 'var(--jo-warning)' }}>{b.health_score}</span>
                     <span style={{ fontSize: '10px', color: 'var(--jo-warning)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{(b.anomalies || []).join(' · ')}</span>
                     <button className="jo-btn jo-btn-ghost" style={{ padding: '3px 8px', fontSize: '10px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(b.bike_id); }}>
@@ -458,6 +529,57 @@ export default function OpsIntel({ onSelectBike }) {
                   </>
                 )}
               />
+            </>
+          )}
+
+          {/* ---------------- ECONOMICS ---------------- */}
+          {view === 'economics' && (
+            <>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                {[
+                  ['Bikes', economics?.summary?.bikes ?? '—'],
+                  ['Rentals (30d)', economics ? economics.summary.total_rentals.toLocaleString() : '—'],
+                  ['Distance (30d)', economics ? `${economics.summary.total_distance_km.toLocaleString()} km` : '—'],
+                  ['Avg utilisation', economics ? `${economics.summary.avg_utilisation_pct}%` : '—'],
+                  ['Idle bikes', economics?.summary?.idle_bikes ?? '—'],
+                ].map(([k, v]) => (
+                  <div key={k} style={{ background: 'var(--jo-surface)', border: '1px solid var(--jo-border)', borderRadius: 'var(--jo-radius)', padding: '9px 14px', minWidth: '118px' }}>
+                    <div style={{ fontSize: '9.5px', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--jo-faint)' }}>{k}</div>
+                    <div className="jo-mono" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--jo-fg-strong)', marginTop: '2px' }}>{v}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--jo-faint)' }}>
+                The mirror carries no price fields, so value is utilisation (rental minutes ÷ available time), not revenue.
+              </div>
+              {[
+                ['Least utilised (30d)', economics?.worst || []],
+                ['Most utilised (30d)', economics?.best || []],
+              ].map(([heading, rows]) => (
+                <RowTable
+                  key={heading}
+                  headers={[heading, 'State', 'Rentals', 'Minutes', 'Distance', 'Utilisation', '']}
+                  columns={ECON_COLS}
+                  rows={rows}
+                  rowKey={(b) => b.bike_id}
+                  selectedKey={selected?.bike_id}
+                  onSelect={setSelected}
+                  empty={economics ? 'No data.' : 'Loading…'}
+                  renderCells={(b) => (
+                    <>
+                      <span className="jo-mono" style={{ color: 'var(--jo-fg-strong)', fontSize: '12px' }}>{b.name}</span>
+                      <span style={{ fontSize: '10.5px', color: 'var(--jo-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.service_state_code || '—'}</span>
+                      <span className="jo-mono" style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{b.rentals}</span>
+                      <span className="jo-mono" style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{b.minutes.toLocaleString()}</span>
+                      <span className="jo-mono" style={{ fontSize: '11px', color: 'var(--jo-muted)' }}>{b.distance_km} km</span>
+                      <span className="jo-mono" style={{ fontSize: '11px', color: b.utilisation_pct < 5 ? 'var(--jo-danger-bright)' : 'var(--jo-muted)' }}>{b.utilisation_pct}%</span>
+                      <button className="jo-btn jo-btn-ghost" style={{ padding: '3px 8px', fontSize: '10px', justifySelf: 'end' }} onClick={(e) => { e.stopPropagation(); if (onSelectBike) onSelectBike(b.bike_id); }}>
+                        Telemetry
+                      </button>
+                    </>
+                  )}
+                />
+              ))}
             </>
           )}
 
@@ -475,7 +597,7 @@ export default function OpsIntel({ onSelectBike }) {
                     }}>{l}</button>
                   ))}
                 </div>
-                <input className="jo-input" value={replayId} onChange={(e) => setReplayId(e.target.value)} placeholder={replayType === 'bike' ? 'Bike ID (e.g. 3224)' : 'Station ID (e.g. 958)'} style={{ minWidth: '190px' }} />
+                <input className="jo-input" value={replayId} onChange={(e) => setReplayId(e.target.value)} placeholder={replayType === 'bike' ? 'Bike code (36FUQP) or ID' : 'Station ID (e.g. 958)'} style={{ minWidth: '190px' }} />
                 <select className="jo-select" value={replayHours} onChange={(e) => setReplayHours(Number(e.target.value))}>
                   <option value={6}>last 6h</option>
                   <option value={24}>last 24h</option>
@@ -486,7 +608,13 @@ export default function OpsIntel({ onSelectBike }) {
                 <button className="jo-btn jo-btn-primary" onClick={runReplay} disabled={replaying} style={{ fontSize: '11px' }}>
                   {replaying ? 'Loading…' : 'Load replay'}
                 </button>
-                {replay && <span style={{ fontSize: '11px', color: 'var(--jo-subtle)' }}>{replay.events} events · {replay.positions} with GPS</span>}
+                {replay && (replay.resolved === false ? (
+                  <span style={{ fontSize: '11px', color: 'var(--jo-warning)' }}>
+                    No bike found for “{replayId.trim()}”
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '11px', color: 'var(--jo-subtle)' }}>{replay.events} events · {replay.positions} with GPS</span>
+                ))}
               </div>
               {replay ? (
                 <RowTable
@@ -496,7 +624,7 @@ export default function OpsIntel({ onSelectBike }) {
                   rowKey={(e) => e.id}
                   selectedKey={replayEvent?.id}
                   onSelect={setReplayEvent}
-                  empty="No events in this window."
+                  empty={replay.resolved === false ? `No bike found for “${replayId.trim()}”.` : "No events in this window."}
                   renderCells={(e) => (
                     <>
                       <span className="jo-mono" style={{ fontSize: '10px', color: 'var(--jo-subtle)' }}>{formatWhen(e.timestamp)}</span>
@@ -528,7 +656,7 @@ export default function OpsIntel({ onSelectBike }) {
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <span className="jo-mono" style={{ fontSize: '14px', color: 'var(--jo-fg-strong)' }}>{selected.bike_name}</span>
-              <span className="jo-badge" style={{ color: STATE_COLORS[selected.believed_state] || 'var(--jo-muted)' }}>{selected.believed_state}</span>
+              <span className="jo-badge" title={selected.believed_state} style={{ color: STATE_COLORS[selected.believed_state] || 'var(--jo-muted)' }}>{stateLabel(selected.believed_state)}</span>
             </div>
             <Meter label="Confidence" value={`${Math.round((selected.confidence || 0) * 100)}%`} pct={(selected.confidence || 0) * 100} color="var(--jo-primary)" />
             <Meter label="Health" value={selected.health_score} pct={selected.health_score} color={selected.health_score < 60 ? 'var(--jo-danger)' : 'var(--jo-success)'} />

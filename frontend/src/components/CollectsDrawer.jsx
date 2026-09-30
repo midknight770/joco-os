@@ -7,9 +7,15 @@ import {
 const COLLECT_COLS = "96px 122px 62px 1fr 70px 78px";
 
 const DAY_START = 6;
-const DAY_END = 18;
+const DAY_END = 19;
 const NIGHT_START = 19;
-const NIGHT_END = 5;
+const NIGHT_END = 6;
+
+const FLAG_STYLE = {
+  COLLECT: { label: 'COLLECT', color: '#d14d41', bg: 'rgba(209, 77, 65, 0.15)' },
+  LOST: { label: 'LOST', color: '#C084FC', bg: 'rgba(157, 78, 221, 0.15)' },
+  INSPECT: { label: 'INSPECT', color: '#4385be', bg: 'rgba(67, 133, 190, 0.16)' },
+};
 
 function inWindow(iso, start, end) {
   const d = parseUtc(iso);
@@ -61,8 +67,10 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
         const address = stationAddress || v.address || (lat != null ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : null);
         return {
           v, ev, stationAddress, lat, lng, address, isDocked,
+          flagType: ev.flag_type || v.flag_type || 'COLLECT',
           daytime: isDaytime(ev.reported_at),
           nighttime: isNighttime(ev.reported_at),
+          undated: !ev.reported_at,
         };
       })
       .sort((a, b) => {
@@ -70,8 +78,8 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
         const tb = parseUtc(b.ev.reported_at)?.getTime() ?? 0;
         return tb - ta;
       });
-    if (timeFilter === 'day') return enriched.filter((r) => r.daytime);
-    if (timeFilter === 'night') return enriched.filter((r) => r.nighttime);
+    if (timeFilter === 'day') return enriched.filter((r) => r.daytime || r.undated);
+    if (timeFilter === 'night') return enriched.filter((r) => r.nighttime || r.undated);
     return enriched;
   }, [collects, events, stationById, timeFilter]);
 
@@ -81,6 +89,10 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
   );
   const nighttimeCount = useMemo(
     () => collects.filter((v) => isNighttime(events[String(v.id)]?.reported_at)).length,
+    [collects, events]
+  );
+  const undatedCount = useMemo(
+    () => collects.filter((v) => !events[String(v.id)]?.reported_at).length,
     [collects, events]
   );
 
@@ -95,15 +107,14 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
   };
 
   return (
-    <div style={{
+    <div className="jo-glass-veil" style={{
       position: 'fixed', inset: 0, zIndex: 62, display: 'flex',
-      justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
+      justifyContent: 'flex-end',
     }}>
-      <div style={{
-        width: '100%', maxWidth: '780px', backgroundColor: '#1c1b1a',
-        borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
+      <div className="jo-sheet" style={{
+        width: '100%', maxWidth: '780px', padding: '24px',
         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-        boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
+        overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
           <div style={{
@@ -114,11 +125,11 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>🛑</span>
                 <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0 }}>
-                  Collects — flagged stolen / lost
+                  Retrieve &amp; verify — Collect / Lost / Inspect
                 </h2>
               </div>
               <p style={{ fontSize: '11px', color: '#9b9587', margin: '4px 0 0 0' }}>
-                {rows.length} shown · {collects.length} total · {daytimeCount} day · {nighttimeCount} night
+                {rows.length} shown · {collects.length} total · {daytimeCount} day · {nighttimeCount} night · {undatedCount} undated
               </p>
             </div>
             <button onClick={onClose} style={{
@@ -141,8 +152,8 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
               }}
             >
               <option value="all">All times</option>
-              <option value="day">Daytime only (6:00–18:00 local)</option>
-              <option value="night">Night shift only (19:00–5:00 local)</option>
+              <option value="day">Daytime only (06:00–19:00 local)</option>
+              <option value="night">Night shift (19:00–06:00 local)</option>
             </select>
             <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
               <input
@@ -169,15 +180,16 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
 
             {rows.length === 0 ? (
               <div style={{ textAlign: "center", padding: "40px 20px", color: "var(--jo-subtle)", fontSize: "12px" }}>
-                No collects in this window.
+                No bikes in this window.
               </div>
             ) : (
-              rows.map(({ v, ev, stationAddress, lat, lng, address, isDocked }) => {
+              rows.map(({ v, ev, stationAddress, lat, lng, address, isDocked, flagType, undated }) => {
                 const maps = gmapsLink(lat, lng, address);
                 const sv = googleStreetView(lat, lng);
                 const tile = showPreviews && lat != null ? darkTile(lat, lng) : null;
                 const open = expandedId === v.id;
                 const batt = v.battery_pct ?? 0;
+                const fs = FLAG_STYLE[flagType] || FLAG_STYLE.COLLECT;
                 return (
                   <div key={v.id}>
                     <div
@@ -203,8 +215,8 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
                         {v.name}
                       </span>
                       <span style={{ display: "flex", gap: "4px", justifySelf: "start" }}>
-                        <span className="jo-badge" style={{ color: "var(--jo-danger-bright)", background: "rgba(209, 77, 65, 0.15)" }}>
-                          COLLECT
+                        <span className="jo-badge" style={{ color: fs.color, background: fs.bg }}>
+                          {fs.label}
                         </span>
                         {isDocked && <span className="jo-badge" style={{ color: "var(--jo-primary)" }}>Docked</span>}
                       </span>
@@ -214,9 +226,13 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
                       <span style={{ fontSize: "11px", color: "var(--jo-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {ev.reported_by || (ev.reported_by_id ? `user #${ev.reported_by_id}` : "unattributed")}
                       </span>
-                      <span className="jo-mono" style={{ fontSize: "11px", color: "var(--jo-warning)" }}>
-                        {ageLabel(ev.reported_at)}
-                      </span>
+                      {undated ? (
+                        <span className="jo-badge" style={{ color: "var(--jo-muted)" }}>time unknown</span>
+                      ) : (
+                        <span className="jo-mono" style={{ fontSize: "11px", color: "var(--jo-warning)" }}>
+                          {ageLabel(ev.reported_at)}
+                        </span>
+                      )}
                       <button
                         className="jo-btn jo-btn-ghost"
                         style={{ padding: "3px 8px", fontSize: "10px", justifySelf: "end" }}
@@ -265,7 +281,7 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
                             ["Service state", v.service_state_code || "—"],
                             ["Battery", `${batt}%`],
                             ["IoT", v.is_online === false ? "Offline" : "Online"],
-                            ["Flag age", ageLabel(ev.reported_at)],
+                            ["Flag age", undated ? "time unknown" : ageLabel(ev.reported_at)],
                             ["Flagged by", ev.reported_by || "unattributed"],
                             ["Dock", v.dock_status || "—"],
                             ["Locally pinned", v.is_locally_pinned ? "Yes" : "No"],

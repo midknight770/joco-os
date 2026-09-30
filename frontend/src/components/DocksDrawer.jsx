@@ -43,13 +43,12 @@ export default function DocksDrawer({ isOpen, onClose, onSelectStation }) {
   }, {});
 
   return (
-    <div style={{
+    <div className="jo-glass-veil" style={{
       position: 'fixed', inset: 0, zIndex: 62, display: 'flex',
-      justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
+      justifyContent: 'flex-end',
     }}>
-      <div style={{
-        width: '100%', maxWidth: '620px', backgroundColor: 'var(--jo-bg)',
-        borderLeft: '1px solid var(--jo-border)', padding: '20px',
+      <div className="jo-sheet" style={{
+        width: '100%', maxWidth: '620px', padding: '20px',
         display: 'flex', flexDirection: 'column', gap: '12px', overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>

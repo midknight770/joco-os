@@ -79,7 +79,7 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
   if (!isOpen) return null;
 
   const Stat = ({ label, value, color }) => (
-    <div style={{ backgroundColor: '#282726', borderRadius: '10px', padding: '10px', border: '1px solid rgba(206, 205, 195,0.05)' }}>
+    <div className="jo-glass-tile" style={{ borderRadius: '12px', padding: '10px' }}>
       <span style={{ fontSize: '9px', color: '#9b9587', textTransform: 'uppercase', fontWeight: 'bold' }}>{label}</span>
       <div style={{ fontSize: '18px', fontWeight: 700, color }}>{value}</div>
     </div>
@@ -160,9 +160,8 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
 
 
   const renderCompact = (r) => (
-    <div key={r.v.id} style={{
-      borderRadius: '10px', backgroundColor: '#282726', padding: '10px 12px',
-      border: '1px solid rgba(206, 205, 195,0.05)', display: 'flex', flexDirection: 'column', gap: '6px',
+    <div key={r.v.id} className="jo-card" style={{
+      padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px',
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ fontWeight: '700', color: '#cecdc3', fontSize: '12px' }}>
@@ -180,18 +179,17 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
   );
 
   return (
-    <div style={{
+    <div className="jo-glass-veil" style={{
       position: 'fixed', inset: 0, zIndex: 62, display: 'flex',
-      justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
+      justifyContent: 'flex-end',
     }}>
-      <div style={{
-        width: '100%', maxWidth: '560px', backgroundColor: '#1c1b1a',
-        borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
+      <div className="jo-sheet" style={{
+        width: '100%', maxWidth: '560px', padding: '24px',
         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-        boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
+        overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px' }}>
+          <div className="jo-glass-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', position: 'sticky', top: 0, zIndex: 3, margin: '-24px -24px 0', padding: '20px 24px 14px' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '18px' }}>🔋</span>
@@ -233,10 +231,10 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
               </span>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                 {rollup.map((s) => (
-                  <span key={s.id} style={{
-                    padding: '3px 9px', borderRadius: '999px', fontSize: '10px', fontWeight: '700',
-                    backgroundColor: 'rgba(209, 77, 65,0.12)', color: '#da702c',
-                    border: '1px solid rgba(209, 77, 65,0.25)',
+                  <span key={s.id} className="jo-chip" style={{
+                    padding: '3px 9px', fontSize: '10px', fontWeight: '700',
+                    color: '#da702c', background: 'rgba(209, 77, 65, 0.10)',
+                    borderColor: 'rgba(209, 77, 65, 0.28)',
                   }}>
                     #{s.id} · {s.n}
                   </span>

@@ -155,8 +155,8 @@ export default function TripWatchDrawer({ isOpen, onClose, tripWatch, onRegenera
   };
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 62, display: 'flex', justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)' }}>
-      <div style={{ width: '100%', maxWidth: '860px', backgroundColor: 'var(--jo-bg)', borderLeft: '1px solid var(--jo-border)', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px', overflow: 'hidden' }}>
+    <div className="jo-glass-veil" style={{ position: 'fixed', inset: 0, zIndex: 62, display: 'flex', justifyContent: 'flex-end' }}>
+      <div className="jo-sheet" style={{ width: '100%', maxWidth: '860px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px', overflow: 'hidden' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -199,6 +199,7 @@ export default function TripWatchDrawer({ isOpen, onClose, tripWatch, onRegenera
               headers={['Bike', 'Customer', 'Age', 'State', 'Battery', '']}
               rows={recovery}
               rowKey={(r) => `r-${r.id}`}
+              detailAccent="var(--jo-danger-bright)"
               emptyText="Nothing flagged for recovery."
               renderCells={cells('NEEDS_RECOVERY')}
               renderDetail={(row) => <Detail row={row} kind="NEEDS_RECOVERY" showPreviews={showPreviews} onAnnotate={onAnnotate} onSelectBike={onSelectBike} />}
@@ -212,6 +213,7 @@ export default function TripWatchDrawer({ isOpen, onClose, tripWatch, onRegenera
               headers={['Bike', 'Customer', 'Age', 'State', 'Battery', '']}
               rows={noAction}
               rowKey={(r) => `n-${r.id}`}
+              detailAccent="var(--jo-info-bright)"
               emptyText="No long-running trips."
               renderCells={cells('NO_ACTION')}
               renderDetail={(row) => <Detail row={row} kind="NO_ACTION" showPreviews={showPreviews} onAnnotate={onAnnotate} onSelectBike={onSelectBike} />}

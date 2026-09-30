@@ -42,3 +42,6 @@ wedges/
 
 # Repo bundles / scratch
 repomix-output.xml
+
+# Local skill symlink (points at ~/.claude)
+.opencode/skills/apple-design

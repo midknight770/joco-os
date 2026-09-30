@@ -7,7 +7,7 @@ import os
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, delete, text
+from sqlalchemy import func, delete, text, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -20,6 +20,31 @@ from app.config import settings
 from app.services.reconciler import reconcile_bike
 
 logger = logging.getLogger("joco.legacy_syncer")
+
+
+RENTAL_MAX_AVG_SPEED_KMH = 40.0
+RENTAL_MAX_DISTANCE_NO_DURATION_M = 30000
+
+
+def sane_distance_meters(raw, duration_minutes):
+    """Legacy `distanceMeters` is frequently garbage (negative, or thousands of
+    km inside one short rental). Accept only distances whose implied average
+    speed is physically plausible for an e-bike; otherwise store NULL and let
+    the mirror admit it doesn't know."""
+    try:
+        meters = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if meters < 0:
+        return None
+    try:
+        minutes = float(duration_minutes) if duration_minutes is not None else None
+    except (TypeError, ValueError):
+        minutes = None
+    if minutes and minutes > 0:
+        max_meters = minutes * (RENTAL_MAX_AVG_SPEED_KMH * 1000.0 / 60.0)
+        return meters if meters <= max_meters else None
+    return meters if meters <= RENTAL_MAX_DISTANCE_NO_DURATION_M else None
 
 
 def normalize_port_id(value):
@@ -152,6 +177,9 @@ async def request_with_auth_retry(method, url, **kwargs):
 # Main Syncer
 # ============================================================
 class LegacyFleetSyncer:
+    VEHICLE_DETAIL_CURSOR = "vehicle_detail_cursor"
+    IOT_BACKFILL_CURSOR = "iot_backfill_cursor"
+
     @classmethod
     async def incremental_sync(cls, db: AsyncSession, broadcast_callback=None):
         """Cheap, high-frequency sync: station dock states, the most recently
@@ -160,12 +188,19 @@ class LegacyFleetSyncer:
         await cls._sync_recent_vehicles(db)
         await cls.sync_rentals_delta(db, broadcast_callback=broadcast_callback)
         await cls.sync_customers_delta(db)
+        await cls.sync_customers_backfill(
+            db, max_pages=cls.CUSTOMERS_BACKFILL_PAGES_PER_CYCLE
+        )
         await cls.sync_active_rentals(
             db,
             max_bikes=max(1, int(getattr(settings, "ACTIVE_RENTAL_SYNC_MAX_BIKES", 10))),
             broadcast_callback=broadcast_callback,
         )
         await cls.sync_event_stream(db, broadcast_callback=broadcast_callback)
+        await cls.sync_vehicle_details_sweep(
+            db,
+            per_run=max(1, int(getattr(settings, "VEHICLE_DETAIL_SYNC_PER_CYCLE", 8))),
+        )
 
     @classmethod
     async def full_sync(cls, db: AsyncSession, broadcast_callback=None):
@@ -756,7 +791,9 @@ class LegacyFleetSyncer:
         rental.end_station_address = end_station.get("address")
         rental.start_mileage = r.get("startMileage")
         rental.end_mileage = r.get("endMileage")
-        rental.distance_meters = r.get("distanceMeters")
+        rental.distance_meters = sane_distance_meters(
+            r.get("distanceMeters"), r.get("durationMinutes")
+        )
         rental.validation_failure_reason = r.get("validationFailureReason")
         rental.unlock_attempts = r.get("unlockAttempts") or 0
         rental.end_confirmation_started_at = cls._parse_dt(r.get("endConfirmationStartedAt"))
@@ -1355,17 +1392,121 @@ class LegacyFleetSyncer:
 
     # ---------- ON-DEMAND VEHICLE DETAIL (read-only legacy GET) ----------
     @classmethod
+    async def sync_vehicle_details_sweep(cls, db: AsyncSession, per_run: int = 12) -> Dict:
+        """Refresh full vehicle detail for a bounded slice of the fleet.
+
+        The bulk dashboard feed omits ``iotBatteryPct`` and live GPS; only
+        ``/vehicles/{id}`` carries them. Two lanes:
+        1. **Backlog** — bikes with no ``iot_battery_pct`` yet, rotated by their
+           own cursor so unfillable bikes can't starve the sweep.
+        2. **Rotation** — active rentals / flagged bikes first, then the rest,
+           round-robin, so positions stay fresh.
+        Retired/defleeted bikes are skipped (no value in their telemetry)."""
+        per_run = max(1, int(per_run))
+        excluded = ("RETIRED", "DEFLEETED", "UNREPAIRABLE")
+        backlog_share = max(1, per_run // 2)
+
+        missing = (await db.execute(
+            select(Bike.id)
+            .where(Bike.iot_battery_pct.is_(None))
+            .where(~Bike.service_state_code.in_(excluded))
+            .order_by(Bike.id)
+        )).scalars().all()
+
+        priority = (await db.execute(
+            select(Bike.id)
+            .where(~Bike.service_state_code.in_(excluded))
+            .where(
+                or_(
+                    Bike.is_in_rental == True,  # noqa: E712
+                    Bike.service_state_code.in_(["COLLECT", "INSPECT", "LOST"]),
+                    Bike.legacy_service_state_code.in_(["COLLECT", "INSPECT", "LOST"]),
+                    Bike.dock_status.is_(None),
+                    ~Bike.dock_status.in_(("DOCKED", "DOCKED_UNASSIGNED")),
+                )
+            )
+            # Stalest first: a bike we have never heard from, then the oldest
+            # last-online — this is the "live undocked position" cadence.
+            .order_by(Bike.last_online.asc().nullsfirst(), Bike.id)
+        )).scalars().all()
+        pool = list(dict.fromkeys(priority))
+        if not pool:
+            pool = (await db.execute(
+                select(Bike.id).where(~Bike.service_state_code.in_(excluded)).order_by(Bike.id)
+            )).scalars().all()
+        if not pool and not missing:
+            return {"refreshed": 0}
+
+        async def _rotate(key, source, budget):
+            if not source or budget <= 0:
+                return []
+            saved = await cls._get_state(db, key)
+            try:
+                cursor = int(saved) if saved else 0
+            except (TypeError, ValueError):
+                cursor = 0
+            take = min(budget, len(source))
+            picked = [source[(cursor + k) % len(source)] for k in range(take)]
+            await cls._set_state(db, key, str((cursor + take) % len(source)))
+            return picked
+
+        # Lane 1 closes the iotBatteryPct gap; lane 2 keeps active/flagged
+        # positions fresh. When there is no priority set, the backlog already
+        # covers the fleet, so lane 1 gets the whole budget instead of rotating
+        # over bikes it just filled.
+        backlog_ids = []
+        rotation_ids = []
+        if missing and not priority:
+            backlog_ids = await _rotate(cls.IOT_BACKFILL_CURSOR, list(missing), per_run)
+        elif missing:
+            backlog_ids = await _rotate(cls.IOT_BACKFILL_CURSOR, list(missing), backlog_share)
+            rotation_pool = [b for b in pool if b not in set(backlog_ids)]
+            rotation_ids = await _rotate(
+                cls.VEHICLE_DETAIL_CURSOR, rotation_pool, per_run - len(backlog_ids)
+            )
+        else:
+            rotation_ids = await _rotate(cls.VEHICLE_DETAIL_CURSOR, pool, per_run)
+        await db.commit()
+        ids = list(dict.fromkeys(backlog_ids + rotation_ids))
+
+        refreshed = 0
+        for bid in ids:
+            try:
+                payload = await cls.fetch_vehicle_detail_payload(bid)
+                if payload is not None:
+                    async with cls._get_write_lock():
+                        await cls._apply_vehicle_detail(db, bid, payload)
+                        await db.commit()
+                    refreshed += 1
+            except Exception as e:
+                logger.warning(f"Vehicle detail refresh failed for {bid}: {e}")
+            await asyncio.sleep(0.05)
+        if refreshed:
+            logger.info(
+                f"📡 Vehicle detail refresh: {refreshed}/{len(ids)} bikes "
+                f"({len(missing)} missing iotBatteryPct)"
+            )
+        return {"refreshed": refreshed}
+
+    @classmethod
+    async def fetch_vehicle_detail_payload(cls, bike_id: int) -> Optional[dict]:
+        """GET /vehicles/{id} (read-only) and return the payload — network only,
+        no DB writes, so callers can fetch outside the write lock."""
+        resp = await request_with_auth_retry("GET", f"{LegacyConfig.BASE}/vehicles/{bike_id}")
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        return data.get("data") if isinstance(data, dict) and "data" in data else data
+
+    @classmethod
     async def fetch_vehicle_detail_and_apply(cls, db: AsyncSession, bike_id: int) -> Optional[dict]:
         """GET /vehicles/{id} from legacy (read-only) and apply the freshest
         position / telemetry / service state to the local bike row. This is the
         same call the legacy map module makes for the bikes it plots. Returns
         the legacy payload on HTTP 200, else None."""
-        url = f"{LegacyConfig.BASE}/vehicles/{bike_id}"
-        resp = await request_with_auth_retry("GET", url)
-        if resp.status_code != 200:
+        bike_data = await cls.fetch_vehicle_detail_payload(bike_id)
+        if bike_data is None:
             return None
-        data = resp.json()
-        bike_data = data.get("data") if isinstance(data, dict) and "data" in data else data
         await cls._apply_vehicle_detail(db, bike_id, bike_data)
         return bike_data
 
@@ -1494,8 +1635,9 @@ class LegacyFleetSyncer:
     # ---------- CUSTOMERS (support/ops users) ----------
     CUSTOMERS_PAGE_SIZE = 200
     CUSTOMERS_DELTA_PAGES = 1
-    CUSTOMERS_BACKFILL_PAGES = 10
-    CUSTOMERS_BACKFILL_CURSOR = "customers_backfill_cursor"
+    CUSTOMERS_BACKFILL_PAGES = 25
+    CUSTOMERS_BACKFILL_PAGES_PER_CYCLE = 2
+    CUSTOMERS_BACKFILL_CURSOR = "customers_backfill_cursor_v2"
 
     @staticmethod
     def _coerce_str(value, limit: int = 255):
@@ -1606,10 +1748,22 @@ class LegacyFleetSyncer:
         return {"synced": total}
 
     @classmethod
-    async def sync_customers_backfill(cls, db: AsyncSession, max_pages: int = None) -> Dict:
-        """Historical customer sweep via the id cursor (default sort is id desc,
-        so nextCursor is an id). Runs in full_sync; resumes until exhausted."""
+    async def sync_customers_backfill(
+        cls, db: AsyncSession, max_pages: int = None, restart: bool = False
+    ) -> Dict:
+        """Full customer directory sweep ordered by updatedAt desc.
+
+        The legacy endpoint's default keyset is id desc and dead-ends on the
+        first id gap: it returns an empty page with hasMore=false even though
+        older customers still exist, which used to stop the id-cursor backfill
+        early and mark it DONE. Ordering by updatedAt desc walks every customer
+        regardless of id gaps; nextCursor is the last row id and resumes cleanly
+        across runs. Cursor/DONE are committed with each page so progress is
+        never lost."""
         max_pages = max_pages or cls.CUSTOMERS_BACKFILL_PAGES
+        if restart:
+            await cls._set_state(db, cls.CUSTOMERS_BACKFILL_CURSOR, "")
+            await db.commit()
         saved = await cls._get_state(db, cls.CUSTOMERS_BACKFILL_CURSOR)
         if saved == "DONE":
             return {"synced": 0, "done": True}
@@ -1618,7 +1772,11 @@ class LegacyFleetSyncer:
         total = 0
         done = False
         for _ in range(max_pages):
-            params = {"size": cls.CUSTOMERS_PAGE_SIZE, "skipCount": "true"}
+            params = {
+                "size": cls.CUSTOMERS_PAGE_SIZE,
+                "sort": "updatedAt,desc",
+                "skipCount": "true",
+            }
             if cursor:
                 params["cursor"] = cursor
             async with cls._get_fetch_semaphore():
@@ -1628,7 +1786,16 @@ class LegacyFleetSyncer:
                 break
             body = resp.json()
             data = body.get("data") or []
+            next_cursor = body.get("nextCursor")
+            has_more = (
+                bool(body.get("hasMore"))
+                and bool(next_cursor)
+                and str(next_cursor) != str(cursor)
+            )
             if not data:
+                async with cls._get_write_lock():
+                    await cls._set_state(db, cls.CUSTOMERS_BACKFILL_CURSOR, "DONE")
+                    await db.commit()
                 done = True
                 break
             async with cls._get_write_lock():
@@ -1641,16 +1808,17 @@ class LegacyFleetSyncer:
                         cust = Customer(id=cid)
                         db.add(cust)
                     cls._apply_customer(cust, c)
+                await cls._set_state(
+                    db,
+                    cls.CUSTOMERS_BACKFILL_CURSOR,
+                    str(next_cursor) if has_more else "DONE",
+                )
                 await db.commit()
             total += len(data)
-            next_cursor = body.get("nextCursor")
-            if not body.get("hasMore") or not next_cursor or str(next_cursor) == str(cursor):
+            cursor = next_cursor
+            if not has_more:
                 done = True
                 break
-            cursor = next_cursor
-            await cls._set_state(db, cls.CUSTOMERS_BACKFILL_CURSOR, str(cursor))
-        if done:
-            await cls._set_state(db, cls.CUSTOMERS_BACKFILL_CURSOR, "DONE")
         logger.info(f"✅ Customer backfill: {total} rows (done={done})")
         return {"synced": total, "done": done}
 

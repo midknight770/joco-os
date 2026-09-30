@@ -11,6 +11,7 @@ export default function ExpandRowTable({
   rowKey,
   renderCells,
   renderDetail,
+  detailAccent,
   expandedKey,
   onToggle,
   emptyText = 'Nothing to show.',
@@ -18,11 +19,10 @@ export default function ExpandRowTable({
   return (
     <div className="jo-panel" style={{ overflowY: 'auto', overflowX: 'hidden' }}>
       <div
-        className="jo-thead"
+        className="jo-thead jo-glass-bar"
         style={{
           gridTemplateColumns: columns,
           padding: '9px 12px',
-          background: 'var(--jo-surface-2)',
           position: 'sticky',
           top: 0,
           zIndex: 1,
@@ -59,15 +59,14 @@ export default function ExpandRowTable({
               </div>
               {open && (
                 <div
+                  className="jo-card"
                   style={{
                     margin: '10px 12px 12px',
                     padding: '10px 12px',
-                    borderRadius: '10px',
-                    background: 'var(--jo-bg)',
-                    border: '1px solid var(--jo-border)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '10px',
+                    borderLeft: detailAccent ? `3px solid ${detailAccent}` : undefined,
                   }}
                 >
                   {renderDetail(row)}

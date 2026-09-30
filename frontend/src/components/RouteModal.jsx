@@ -92,8 +92,8 @@ export default function RouteModal({
   const remainingDrop = routeManifest?.remaining_dropoffs ?? 0;
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(8px)' }}>
-      <div style={{ width: '94%', maxWidth: '1180px', height: '92vh', backgroundColor: 'var(--jo-surface)', borderRadius: '14px', border: '1px solid var(--jo-border)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div className="jo-glass-veil" style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div className="jo-glass-strong" style={{ width: '94%', maxWidth: '1180px', height: '92vh', borderRadius: '14px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         {/* header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', padding: '14px 18px', borderBottom: '1px solid var(--jo-border)', flexShrink: 0 }}>
           <div>

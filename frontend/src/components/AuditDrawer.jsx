@@ -36,15 +36,14 @@ export default function AuditDrawer({ isOpen, onClose, summary, onSelectBike }) 
   );
 
   return (
-    <div style={{
+    <div className="jo-glass-veil" style={{
       position: 'fixed', inset: 0, zIndex: 62, display: 'flex',
-      justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
+      justifyContent: 'flex-end',
     }}>
-      <div style={{
-        width: '100%', maxWidth: '580px', backgroundColor: '#1c1b1a',
-        borderLeft: '1px solid rgba(206, 205, 195,0.1)', padding: '24px',
+      <div className="jo-sheet" style={{
+        width: '100%', maxWidth: '580px', padding: '24px',
         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-        boxShadow: '-10px 0 30px rgba(0,0,0,0.8)', overflow: 'hidden',
+        overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px' }}>

@@ -30,6 +30,7 @@ import {
 import { formatWhen } from "./utils/geo.js";
 
 const API_BASE = "/api/v1";
+const USERS_PAGE = 50;
 
 const ADMIN_DOCK_COLS = "86px 124px 148px 72px 76px 158px 88px 1fr 84px";
 
@@ -91,11 +92,16 @@ export default function App() {
 
   const collectVehicles = useMemo(
     () =>
-      vehicles.filter((v) => {
-        const local = (v.service_state_code || "").toUpperCase();
-        const legacy = (v.legacy_service_state_code || "").toUpperCase();
-        return local === "COLLECT" || legacy === "COLLECT";
-      }),
+      vehicles
+        .map((v) => {
+          const local = (v.service_state_code || "").toUpperCase();
+          const legacy = (v.legacy_service_state_code || "").toUpperCase();
+          const flag = ["COLLECT", "LOST", "INSPECT"].find(
+            (s) => local === s || legacy === s
+          );
+          return flag ? { ...v, flag_type: flag } : null;
+        })
+        .filter(Boolean),
     [vehicles]
   );
 
@@ -172,7 +178,9 @@ export default function App() {
   const [showServiceExternalDrawer, setShowServiceExternalDrawer] = useState(false);
   const [userSearch, setUserSearch] = useState("");
   const [userStatusFilter, setUserStatusFilter] = useState("all");
-  const [userLimit, setUserLimit] = useState(50);
+  const [usersLoadingMore, setUsersLoadingMore] = useState(false);
+  const [usersError, setUsersError] = useState(null);
+  const [hardSyncing, setHardSyncing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -180,19 +188,30 @@ export default function App() {
       const params = new URLSearchParams();
       if (userSearch.trim()) params.set("search", userSearch.trim());
       if (userStatusFilter !== "all") params.set("status_filter", userStatusFilter);
-      params.set("limit", String(userLimit));
-      fetch(`${API_BASE}/users?` + params.toString())
+      params.set("limit", String(USERS_PAGE));
+      params.set("offset", "0");
+      fetch(`${API_BASE}/users?` + params.toString(), {
+        signal: AbortSignal.timeout(30000),
+      })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (!cancelled && d) setUsersFeed(d);
+          if (cancelled) return;
+          if (d) {
+            setUsersFeed(d);
+            setUsersError(null);
+          } else {
+            setUsersError("Could not load users from the backend.");
+          }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!cancelled) setUsersError("Could not load users from the backend.");
+        });
     }, 300);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [userSearch, userStatusFilter, userLimit]);
+  }, [userSearch, userStatusFilter]);
 
   const fetchData = async () => {
     setLoading(true);
@@ -326,6 +345,59 @@ export default function App() {
       await fetch(`${API_BASE}/fleet/flag-queue/refresh-positions`, { method: "POST" });
     } catch (e) {}
     await fetchData();
+  };
+
+  const handleHardSync = async () => {
+    if (hardSyncing) return;
+    setHardSyncing(true);
+    try {
+      const res = await fetch(`${API_BASE}/admin/full-sync`, { method: "POST" });
+      if (!res.ok) {
+        setHardSyncing(false);
+        return;
+      }
+      // Full sync runs in the background (minutes). Poll until it reports
+      // done, then rebuild the cockpit from the freshly-synced local data.
+      for (let i = 0; i < 200; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        let status = null;
+        try {
+          const s = await fetch(`${API_BASE}/admin/full-sync/status`);
+          status = s.ok ? await s.json() : null;
+        } catch (e) {}
+        if (status && !status.running) break;
+      }
+    } catch (e) {}
+    await fetchData();
+    setHardSyncing(false);
+  };
+
+  const loadMoreUsers = async () => {
+    if (!usersFeed || usersLoadingMore) return;
+    setUsersLoadingMore(true);
+    try {
+      const params = new URLSearchParams();
+      if (userSearch.trim()) params.set("search", userSearch.trim());
+      if (userStatusFilter !== "all") params.set("status_filter", userStatusFilter);
+      params.set("limit", String(USERS_PAGE));
+      params.set("offset", String(usersFeed.items.length));
+      const r = await fetch(`${API_BASE}/users?` + params.toString(), {
+        signal: AbortSignal.timeout(30000),
+      });
+      const d = r.ok ? await r.json() : null;
+      if (d) {
+        setUsersFeed((prev) => ({
+          ...d,
+          items: [...(prev?.items || []), ...(d.items || [])],
+        }));
+        setUsersError(null);
+      } else {
+        setUsersError("Could not load more users.");
+      }
+    } catch (e) {
+      setUsersError("Could not load more users.");
+    }
+    setUsersLoadingMore(false);
   };
 
   useEffect(() => {
@@ -509,46 +581,52 @@ export default function App() {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-          <div
-            style={{
-              width: "36px",
-              height: "36px",
-              borderRadius: "10px",
-              backgroundColor: "rgba(237, 180, 73,0.1)",
-              border: "1px solid rgba(237, 180, 73,0.3)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#edb449",
-              fontWeight: 700,
-              fontSize: "18px",
-            }}
+          <svg
+            width="34"
+            height="34"
+            viewBox="0 0 24 24"
+            fill="none"
+            role="img"
+            aria-label="JOCO"
+            style={{ flexShrink: 0, display: "block" }}
           >
-            J
-          </div>
+            <path
+              d="M7 4.5 H17 A2.5 2.5 0 0 1 19.5 7 V12 A7.5 7.5 0 0 1 4.5 12 V7 A2.5 2.5 0 0 1 7 4.5 Z"
+              stroke="#edb449"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+            <circle cx="9.2" cy="10.3" r="1.2" fill="#edb449" />
+            <circle cx="14.8" cy="10.3" r="1.2" fill="#edb449" />
+          </svg>
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <h1
                 style={{
-                  fontSize: "17px",
-                  fontWeight: 650,
+                  fontSize: "19px",
+                  fontWeight: 800,
                   margin: 0,
-                  letterSpacing: "-0.5px",
+                  letterSpacing: "-0.6px",
+                  lineHeight: 1,
+                  color: "#f5f4ef",
+                  whiteSpace: "nowrap",
                 }}
               >
                 JOCO OS
               </h1>
               <span
                 style={{
-                  padding: "2px 7px",
-                  fontSize: "9px",
+                  padding: "4px 10px",
+                  fontSize: "10px",
                   fontWeight: 700,
-                  borderRadius: "6px",
-                  backgroundColor: "rgba(237, 180, 73,0.12)",
-                  border: "1px solid rgba(237, 180, 73,0.28)",
+                  lineHeight: 1,
+                  borderRadius: "9px",
+                  backgroundColor: "rgba(237, 180, 73, 0.06)",
+                  border: "1.5px solid rgba(237, 180, 73, 0.75)",
                   color: "#edb449",
                   textTransform: "uppercase",
-                  letterSpacing: "0.08em",
+                  letterSpacing: "0.12em",
+                  whiteSpace: "nowrap",
                 }}
               >
                 Live Radar
@@ -602,8 +680,20 @@ export default function App() {
             <Rocket size={14} strokeWidth={1.75} />
             Route
           </button>
-          <button className="jo-action" title="Refresh data" onClick={fetchData}>
-            <RefreshCw size={14} strokeWidth={1.75} />
+          <button
+            className="jo-action"
+            data-active={hardSyncing}
+            title={hardSyncing ? "Full telemetry sync in progress…" : "Hard refresh — full telemetry sync from legacy"}
+            onClick={handleHardSync}
+            disabled={hardSyncing}
+            style={{ cursor: hardSyncing ? "wait" : "pointer" }}
+          >
+            <RefreshCw
+              size={14}
+              strokeWidth={1.75}
+              className={hardSyncing ? "jo-spin" : undefined}
+            />
+            {hardSyncing && <span>Syncing…</span>}
           </button>
           <button
             className="jo-action"
@@ -620,7 +710,10 @@ export default function App() {
       <section
         style={{
           flexShrink: 0,
-          backgroundColor: "var(--jo-bg)",
+          background:
+            "radial-gradient(680px 140px at 10% 0%, rgba(237,180,73,0.16), transparent 64%)," +
+            "radial-gradient(560px 140px at 78% 0%, rgba(58,169,159,0.12), transparent 64%)," +
+            "var(--jo-bg)",
           borderBottom: "1px solid var(--jo-border)",
           padding: "10px 20px",
           display: "grid",
@@ -656,9 +749,9 @@ export default function App() {
             badgeColor: "var(--jo-danger-bright)",
           },
           {
-            label: "Collects",
+            label: "Retrieve / verify",
             value: collectVehicles.length + " Units",
-            sub: "stolen / lost triage →",
+            sub: "collect · lost · inspect →",
             subColor: "var(--jo-warning)",
             onClick: () => setShowCollectsDrawer(true),
             badge: "Retrieve",
@@ -704,6 +797,8 @@ export default function App() {
           <button
             key={t.label}
             onClick={t.onClick || undefined}
+            className="jo-glass-tile"
+            data-clickable={t.onClick ? "true" : "false"}
             style={{
               display: "flex",
               flexDirection: "column",
@@ -711,9 +806,7 @@ export default function App() {
               alignItems: "flex-start",
               textAlign: "left",
               padding: "9px 12px",
-              borderRadius: "10px",
-              background: "var(--jo-surface)",
-              border: "1px solid var(--jo-border)",
+              borderRadius: "12px",
               cursor: t.onClick ? "pointer" : "default",
               font: "inherit",
               color: "inherit",
@@ -848,18 +941,64 @@ export default function App() {
                   s?.ports?.filter((p) => p.is_rentable).length ??
                   occPorts;
 
+                const portList = Array.isArray(s?.ports) ? s.ports : [];
+                const batteryOf = (p) =>
+                  typeof p?.bike_battery === "number"
+                    ? p.bike_battery
+                    : typeof p?.port_battery_pct === "number"
+                    ? p.port_battery_pct
+                    : typeof p?.iot_battery_pct === "number"
+                    ? p.iot_battery_pct
+                    : null;
+                const batteries = portList.map(batteryOf).filter((v) => v != null);
+                const avgBattery = batteries.length
+                  ? Math.round(batteries.reduce((a, b) => a + b, 0) / batteries.length)
+                  : null;
+                const charging = portList.filter((p) => p?.is_charging).length;
+                const lowBatt = batteries.filter((b) => b < 20).length;
+                const bands = [0, 0, 0, 0, 0];
+                batteries.forEach((b) => {
+                  bands[Math.min(4, Math.max(0, Math.floor(b / 20)))] += 1;
+                });
+                const freshness = (() => {
+                  const reporting = portList.filter(
+                    (p) =>
+                      p?.telemetry_updated_at ||
+                      p?.port_battery_pct != null ||
+                      p?.iot_battery_pct != null ||
+                      p?.bike_battery != null ||
+                      p?.vehicle_name ||
+                      p?.bike_name
+                  );
+                  if (!reporting.length) return { label: "No telemetry", color: "#6f6e69" };
+                  const ts = reporting
+                    .map((p) => p?.telemetry_updated_at)
+                    .filter(Boolean)
+                    .sort()
+                    .pop();
+                  if (!ts) return { label: "Hardware Live", color: "#879a39" };
+                  const hours = (Date.now() - new Date(ts).getTime()) / 3600000;
+                  if (hours <= 24) return { label: "Hardware Live", color: "#879a39" };
+                  if (hours <= 168) return { label: "Telemetry stale", color: "#da702c" };
+                  return { label: "No telemetry", color: "#6f6e69" };
+                })();
+
                 return (
                   <div
                     key={s.station_id || s.id}
                     onClick={() => setSelectedStation(s)}
+                    className="jo-station-card"
                     style={{
                       cursor: "pointer",
-                      borderRadius: "12px",
+                      display: "flex",
+                      flexDirection: "column",
+                      minHeight: "196px",
+                      borderRadius: "14px",
                       background:
-                        "linear-gradient(180deg, #282726 0%, #1c1b1a 100%)",
-                      padding: "18px",
-                      border: "1px solid rgba(206, 205, 195,0.06)",
-                      boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
+                        "linear-gradient(180deg, #242322 0%, #1b1a19 100%)",
+                      padding: "16px",
+                      border: "1px solid rgba(206, 205, 195,0.07)",
+                      boxShadow: "0 6px 20px rgba(0,0,0,0.35)",
                     }}
                   >
                     <div
@@ -872,34 +1011,46 @@ export default function App() {
                       <div>
                         <span
                           style={{
-                            fontSize: "10px",
-                            fontWeight: 600,
-                            color: "#9b9587",
+                            fontSize: "9px",
+                            fontWeight: 700,
+                            letterSpacing: "0.1em",
+                            textTransform: "uppercase",
+                            color: "#6f6e69",
+                            fontVariantNumeric: "tabular-nums",
                           }}
                         >
-                          ID: #{s.station_id || s.id}
+                          Station {s.station_id || s.id}
                         </span>
                         <h3
                           style={{
-                            fontSize: "14px",
-                            fontWeight: 600,
-                            color: "#FFFFFF",
-                            margin: "2px 0 0 0",
+                            fontSize: "15.5px",
+                            fontWeight: 650,
+                            color: "#f2f0e5",
+                            margin: "4px 0 0 0",
+                            lineHeight: 1.25,
+                            letterSpacing: "-0.01em",
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                            overflow: "hidden",
                           }}
                         >
                           {s.name}
                         </h3>
                       </div>
-                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "4px" }}>
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "5px", flexShrink: 0 }}>
                         {branchFilter === 0 && s.branch_name && (
                           <span
                             style={{
                               padding: "2px 8px",
                               fontSize: "9px",
-                              fontWeight: 600,
+                              fontWeight: 700,
+                              letterSpacing: "0.02em",
                               borderRadius: "999px",
-                              backgroundColor: "rgba(157,78,221,0.15)",
+                              backgroundColor: "rgba(157,78,221,0.14)",
+                              border: "1px solid rgba(157,78,221,0.28)",
                               color: "#C084FC",
+                              whiteSpace: "nowrap",
                             }}
                           >
                             {s.branch_name}
@@ -907,62 +1058,74 @@ export default function App() {
                         )}
                         <span
                           style={{
-                            padding: "2px 8px",
-                            fontSize: "9px",
-                            fontWeight: 600,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "5px",
+                            padding: "3px 9px",
+                            fontSize: "9.5px",
+                            fontWeight: 700,
                             borderRadius: "999px",
-                            backgroundColor: "rgba(58, 169, 159,0.1)",
-                            color: "#3aa99f",
+                            backgroundColor: `color-mix(in srgb, ${freshness.color} 12%, transparent)`,
+                            border: `1px solid color-mix(in srgb, ${freshness.color} 30%, transparent)`,
+                            color: freshness.color,
+                            whiteSpace: "nowrap",
                           }}
                         >
-                          Hardware Live
+                          <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: freshness.color, boxShadow: `0 0 0 3px color-mix(in srgb, ${freshness.color} 18%, transparent)` }} />
+                          {freshness.label}
                         </span>
                       </div>
                     </div>
 
                     <div
                       style={{
-                        margin: "16px 0",
+                        margin: "16px 0 12px",
                         display: "flex",
                         justifyContent: "space-between",
                         alignItems: "center",
+                        gap: "12px",
                       }}
                     >
-                      <div>
+                      <div style={{ minWidth: 0 }}>
                         <span
                           style={{
-                            fontSize: "11px",
-                            color: "#9b9587",
+                            fontSize: "9.5px",
+                            fontWeight: 700,
+                            letterSpacing: "0.09em",
+                            textTransform: "uppercase",
+                            color: "#8b8679",
                             display: "block",
                           }}
                         >
-                          Rentable Units
+                          Rentable
                         </span>
-                        <span
-                          style={{
-                            fontSize: "28px",
-                            fontWeight: 700,
-                            color: "#FFFFFF",
-                          }}
-                        >
-                          {rentableCount}
-                        </span>
-                        <span
-                          style={{
-                            fontSize: "11px",
-                            color: "#9b9587",
-                            marginLeft: "4px",
-                          }}
-                        >
-                          / {maxDocks}
-                        </span>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: "5px", marginTop: "2px" }}>
+                          <span
+                            style={{
+                              fontSize: "34px",
+                              fontWeight: 700,
+                              color: "#FFFFFF",
+                              lineHeight: 1,
+                              fontVariantNumeric: "tabular-nums",
+                            }}
+                          >
+                            {rentableCount}
+                          </span>
+                          <span style={{ fontSize: "12px", fontWeight: 600, color: "#8b8679" }}>
+                            / {maxDocks}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: "10px", color: "#6f6e69", marginTop: "5px" }}>
+                          {occPorts} of {maxDocks} docks occupied
+                        </div>
                       </div>
 
                       <div
                         style={{
                           position: "relative",
-                          width: "50px",
-                          height: "50px",
+                          width: "58px",
+                          height: "58px",
+                          flexShrink: 0,
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
@@ -977,26 +1140,29 @@ export default function App() {
                           viewBox="0 0 36 36"
                         >
                           <path
-                            strokeWidth="3.5"
-                            stroke="#343331"
+                            strokeWidth="3.2"
+                            stroke="#2f2d2b"
                             fill="none"
                             d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                           />
-                          <path
-                            strokeDasharray={`${occPct}, 100`}
-                            strokeWidth="3.5"
-                            strokeLinecap="round"
-                            stroke="#edb449"
-                            fill="none"
-                            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                          />
+                          {occPct > 0 && (
+                            <path
+                              strokeDasharray={`${occPct}, 100`}
+                              strokeWidth="3.2"
+                              strokeLinecap="round"
+                              stroke="#edb449"
+                              fill="none"
+                              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                            />
+                          )}
                         </svg>
                         <span
                           style={{
                             position: "absolute",
-                            fontSize: "10px",
+                            fontSize: "12px",
                             fontWeight: 700,
                             color: "#FFFFFF",
+                            fontVariantNumeric: "tabular-nums",
                           }}
                         >
                           {occPct}%
@@ -1006,17 +1172,117 @@ export default function App() {
 
                     <div
                       style={{
-                        paddingTop: "10px",
-                        borderTop: "1px solid rgba(206, 205, 195,0.06)",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: "11px",
-                        color: "#9b9587",
+                        display: "grid",
+                        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                        gap: "8px",
+                        marginBottom: batteries.length > 0 ? "10px" : "12px",
                       }}
                     >
-                      <span>Occupied: {occPorts} Docks</span>
-                      <span style={{ color: "#edb449", fontWeight: 600 }}>
-                        View Ports ({s?.ports?.length || s?.total_docks || 0}) →
+                      {[
+                        {
+                          label: "Avg battery",
+                          value: avgBattery != null ? `${avgBattery}%` : "—",
+                          color:
+                            avgBattery == null
+                              ? "#6f6e69"
+                              : avgBattery < 20
+                              ? "#d14d41"
+                              : avgBattery < 40
+                              ? "#da702c"
+                              : "#879a39",
+                        },
+                        {
+                          label: "Charging",
+                          value: charging,
+                          color: charging > 0 ? "#edb449" : "#8b8679",
+                        },
+                        {
+                          label: "Low <20%",
+                          value: lowBatt,
+                          color: lowBatt > 0 ? "#d14d41" : "#879a39",
+                        },
+                      ].map((m) => (
+                        <div
+                          key={m.label}
+                          style={{
+                            background: "rgba(206,205,195,0.03)",
+                            border: "1px solid rgba(206,205,195,0.06)",
+                            borderRadius: "10px",
+                            padding: "7px 9px",
+                            minWidth: 0,
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: "8.5px",
+                              fontWeight: 700,
+                              letterSpacing: "0.07em",
+                              textTransform: "uppercase",
+                              color: "#7d7869",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {m.label}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "15px",
+                              fontWeight: 700,
+                              color: m.color,
+                              fontVariantNumeric: "tabular-nums",
+                              marginTop: "2px",
+                            }}
+                          >
+                            {m.value}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {batteries.length > 0 && (
+                      <div style={{ marginBottom: "12px" }}>
+                        <div style={{ display: "flex", height: "6px", borderRadius: "999px", overflow: "hidden", background: "#2f2d2b" }}>
+                          {bands.map((n, i) =>
+                            n > 0 ? (
+                              <span
+                                key={i}
+                                title={`${["0–20", "20–40", "40–60", "60–80", "80–100"][i]}% · ${n} bike${n > 1 ? "s" : ""}`}
+                                style={{
+                                  flex: n,
+                                  background: ["#d14d41", "#da702c", "#edb449", "#879a39", "#3aa99f"][i],
+                                  opacity: 0.92,
+                                }}
+                              />
+                            ) : null
+                          )}
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "9px", color: "#6f6e69", marginTop: "4px" }}>
+                          <span>Battery spread</span>
+                          <span>
+                            {batteries.length} bike{batteries.length > 1 ? "s" : ""}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    <div
+                      style={{
+                        marginTop: "auto",
+                        paddingTop: "12px",
+                        borderTop: "1px solid rgba(206, 205, 195,0.07)",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                      }}
+                    >
+                      <span style={{ fontSize: "10.5px", color: "#8b8679", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {s?.ports?.length || s?.total_docks || 0} ports
+                      </span>
+                      <span style={{ fontSize: "10.5px", fontWeight: 700, color: "#edb449", whiteSpace: "nowrap" }}>
+                        View ports →
                       </span>
                     </div>
                   </div>
@@ -1849,7 +2115,8 @@ export default function App() {
 
             {usersFeed && usersFeed.total > usersFeed.items.length && (
               <button
-                onClick={() => setUserLimit((n) => n + 50)}
+                onClick={loadMoreUsers}
+                disabled={usersLoadingMore}
                 style={{
                   alignSelf: "center",
                   marginTop: "6px",
@@ -1860,11 +2127,19 @@ export default function App() {
                   color: "#cecdc3",
                   fontSize: "11px",
                   fontWeight: 700,
-                  cursor: "pointer",
+                  cursor: usersLoadingMore ? "wait" : "pointer",
+                  opacity: usersLoadingMore ? 0.6 : 1,
                 }}
               >
-                Load more ({usersFeed.items.length} of {usersFeed.total.toLocaleString()})
+                {usersLoadingMore
+                  ? "Loading…"
+                  : `Load more (${usersFeed.items.length} of ${usersFeed.total.toLocaleString()})`}
               </button>
+            )}
+            {usersError && (
+              <div style={{ alignSelf: "center", color: "#d14d41", fontSize: "11px" }}>
+                {usersError}
+              </div>
             )}
           </div>
         )}
@@ -2028,22 +2303,20 @@ export default function App() {
       {/* STATION DRAWER */}
       {selectedStation && (
         <div
+          className="jo-glass-veil"
           style={{
             position: "fixed",
             inset: 0,
             zIndex: 50,
             display: "flex",
             justifyContent: "flex-end",
-            backgroundColor: "rgba(0,0,0,0.75)",
-            backdropFilter: "blur(6px)",
           }}
         >
           <div
+            className="jo-sheet"
             style={{
               width: "100%",
               maxWidth: "480px",
-              backgroundColor: "#1c1b1a",
-              borderLeft: "1px solid rgba(206, 205, 195,0.1)",
               padding: "24px",
               display: "flex",
               flexDirection: "column",

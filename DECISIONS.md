@@ -259,3 +259,231 @@ via `POST /api/v1/dispatch/slack-route` (needs `SLACK_BOT_TOKEN` +
 **Consequence:** Route dispatch becomes copy-one-thing-and-paste, or one click
 when a Slack bot is configured. Slack is written to; the legacy fleet API is
 never touched.
+
+## D23 — Customers/users backfill pages by `updatedAt`, not `id`
+**Context:** `GET /dashboard/customers` defaults to an id-desc keyset whose
+`cursor` dead-ends at the first id gap: it returns an empty page with
+`hasMore=false` even though older customers exist (verified: `cursor=90000`
+→ 0 rows while `cursor=20000`/`5000` → 200 rows). The old id-cursor backfill
+therefore stopped early and reported DONE, so the Users section only ever held
+a fraction of the directory. Its cursor write was also not committed.
+**Decision:** Sweep the directory ordered by `sort=updatedAt,desc`, where
+`nextCursor` is the last row id and pagination is gap-free. `_set_state` for the
+cursor/`DONE` commits with each page (state key `customers_backfill_cursor_v2`;
+the old id cursor is abandoned). The sweep runs bounded pages both inside
+`incremental_sync` (`CUSTOMERS_BACKFILL_PAGES_PER_CYCLE`) and `full_sync`
+(`CUSTOMERS_BACKFILL_PAGES`), and can be forced via
+`POST /api/v1/admin/sync-customers-backfill?pages=N[&restart=true]`.
+**Consequence:** The Users directory converges to the full legacy set without
+manual intervention; re-walking is idempotent (upsert). Legacy stays read-only.
+
+## D24 — Bike trail lives inside the Activity tab, sharing a cursor with the log
+**Context:** Legacy exposes a per-bike Logs map (trail + scrubber), but as a
+separate report whose rows are disconnected from the map. Pillar 5
+(`/api/v1/replay`) already returned a timeline with positions, but only as a
+table. Supervisors investigate a bike in the asset drawer's Activity tab, and
+the LIVE RADAR live map must stay untouched.
+**Decision:** Promote replay into a visual trail *inside* the Activity tab so
+the map and the event log share one cursor — clicking a log row or a chapter
+scrubs the map, and playing the trail moves the marker. New endpoint
+`GET /api/v1/vehicles/{bike_id}/trail?hours=|from_ts&to_ts` derives everything
+from `fleet_events`: haversine speeds rejecting >50 km/h as GPS noise, line
+segments broken at gaps (>30 min or implausible jumps), parked chapters (>=4 min
+within 60 m) plus major lifecycle events, decimated to ~700 points, and a
+summary (distance, top/avg speed, moving/stopped, stops, gaps).
+**Consequence:** One screen answers "where was this bike and what was it doing"
+without leaving the drawer. Docked bikes honestly show a single point; GPS gaps
+are drawn dotted rather than as a lying straight line; battery is current-only
+(the mirror has no historical per-point battery). The live map is unchanged.
+
+## D25 — Trail renders from rental geometry, not sparse event pings
+**Context:** D24's trail read only `fleet_events.pos`. A quiet bike had ~20 GPS
+fixes over 7 days, so the map was mostly dotted lines and the summary was junk
+(7.67 km / 41 m). Meanwhile the dense geometry was already mirrored in
+`rental_tracks.polyline` (141k rows) and unused.
+**Decision:** `app/services/trail.py` is the single trail engine. It decodes the
+Google-encoded rental polylines and interpolates timestamps across each rental
+by cumulative distance, merges them with event GPS for inter-rental moves,
+dedupes, then Douglas–Peucker-simplifies (2 m) per contiguous segment. GPS spikes
+above 40 km/h *within one rental* are dropped as outliers instead of breaking the
+line; the line only breaks on real discontinuities (>30 min or >5 km). Steps
+below 2 km/h don't count toward distance/moving time. When a window has no GPS,
+the response still carries the last known position (latest track end → latest
+positioned event → bike record) plus a `suggested_hours` window, so the map is
+never a dead end. Duplicate events (twin `eventId`s ~5 ms apart, same
+type+message) are collapsed to one row in `/vehicles/{id}/activity` and chapters.
+**Consequence:** A quiet bike's 7-week view goes from 20 to ~2,800 points:
+seamless solid trails, station-labelled dock/park chapters, no duplicate log
+rows. Distance is faithful to geometry; moving time / avg speed are model-derived
+because the polyline carries no per-point timestamps. Battery stays current-only.
+
+## D26 — Retrieve/verify queue + honest "failed" vs "empty" states
+**Context:** The Collects drawer under-reported (27 of 40 COLLECT bikes): it
+built attribution only from `fleet_events` (14-day retention), and the day/night
+filter (`isDaytime(undefined)`/`isNighttime(undefined)` both false) hid every
+unattributed bike. The shift windows also left 18:00–19:00 and 05:00–06:00
+unclassified. Separately, every drawer tab rendered its empty message on a
+*failed* fetch, so a stopped backend looked like "no rentals / no activity".
+**Decision:**
+- `/api/v1/fleet/collect-events` attributes **COLLECT + INSPECT** (LOST is
+  derived locally and usually has no event) and returns `flag_type`.
+- The drawer's universe is the live set — **COLLECT + LOST + INSPECT** — and is
+  never filtered by event presence. Unattributed rows render a `time unknown`
+  badge and stay visible under both shift filters, so nothing silently vanishes.
+- Shift windows are **complementary**: Day 06:00–19:00, Night 19:00–06:00 local.
+  The header closes the arithmetic: `shown · total · day · night · undated`.
+- Asset-drawer tabs (Rentals/Activity/Damages) and the bike trail distinguish a
+  failed fetch (**"Fetch failed" + Retry**) from a genuinely empty result.
+**Consequence:** Queue counts are the DB truth, no bike disappears, and a down
+backend says so instead of pretending the data doesn't exist. Still open:
+persisting `flagged_at`/`flagged_by` locally so attribution survives the 14-day
+event retention (28 of 76 rows are undated today).
+
+## D27 — Ops analytics router + honest active-rental count + telemetry capture
+**Context:** `GET /rentals/feed` computed `active_count` from the 50-row page,
+so the cockpit showed "Live rentals 50" while the DB held ~2,800 ACTIVE rows.
+The bulk dashboard feed omits `iotBatteryPct` (0 of 2,055 bikes populated), and
+there was no utilisation/reliability view for supervisors.
+**Decision:** New `app/routers/ops.py` (first slice of breaking up `main.py`):
+- `/ops/battery-eta` — ride-time-remaining from `estimated_range_km` + live
+  speed (parked bikes fall back to 15 km/h and are labelled `moving: false`).
+- `/ops/bike-trends/{id}` — week-over-week command failures and `fail_rate`.
+- `/ops/economics` — utilisation (rental minutes ÷ available time), distance and
+  idle-bike counts. The mirror has no price fields, so value is utilisation, not
+  revenue; negative legacy distances are clamped with `abs`.
+- `/metrics` — Prometheus text (fleet composition, active rentals, event lag).
+`/rentals/feed` now returns the true `active_count` (COUNT query) plus the page
+count. `LegacyFleetSyncer.sync_vehicle_details_sweep` refreshes `/vehicles/{id}`
+for a bounded rotating slice (active + flagged first) to populate
+`iot_battery_pct`/live position — network fetch outside the write lock, apply
+inside it. `tests/unit` adds pytest coverage for the pure helpers.
+**Consequence:** Supervisors see real counts, per-bike reliability trends,
+utilisation rankings and battery ETA, and the `iotBatteryPct` gap is closing
+instead of being permanently empty.
+
+## D28 — Distance validated at the sync layer; insights endpoints split into a router
+**Context:** legacy `distanceMeters` is unreliable — 908 rentals negative and
+7,065 reporting >50 km inside a single rental (8.2M km), roughly doubling the
+distance/utilisation aggregates. `main.py` had also grown past 2,400 lines with
+the insights block inline.
+**Decision:** `sane_distance_meters()` rejects negative distances and any whose
+implied average speed exceeds 40 km/h (or >30 km with no duration) — storing
+NULL rather than a lie. It runs in `_upsert_one_rental`, and the same rule was
+applied once to existing rows. Separately, the insights/replay endpoints moved
+to `app/routers/insights.py`, joining `routers/ops.py`; `main.py` keeps the
+syncer loops and the remaining BFF routes.
+**Consequence:** distance and utilisation aggregates are trustworthy again (avg
+rental 20.2 km, negatives 0), NULL now reads as "unknown" instead of fake data,
+and `main.py` is 254 lines smaller. `/ops/economics` also filters to sane
+per-rental distances as defence in depth.
+
+## D29 — Admin, rentals and vehicles routers extracted; shared API state module
+**Context:** `main.py` still held every BFF route; `routers/insights.py` and
+`routers/ops.py` were the first slices. Routers cannot import `app.main` (it
+imports them), so shared globals (response cache, SSE subscribers, full-sync
+state, serializers) needed a home.
+**Decision:** Added `app/services/api_shared.py` holding `RESPONSE_CACHE` +
+`cache_get/cache_set/cache_clear`, `subscribers` + `broadcast_event`,
+`FULL_SYNC_STATE` + `run_full_sync`, and `serialize_rental/serialize_damage`;
+`main.py` imports them under its existing private aliases so no call sites
+changed. Then extracted:
+- `routers/admin.py` — 10 admin sync / full-sync / recompute endpoints
+- `routers/rentals.py` — live feed, paged list, detail, per-bike history
+- `routers/vehicles.py` — fleet list, detail, activity, damages, trail
+  (`main` re-imports `get_vehicles` for the cache warmer)
+**Consequence:** `main.py` keeps shrinking, shared mutable state is one module
+instead of scattered globals, and every moved route was smoke-tested (HTTP 200).
+Still in `main.py`: stations, fleet/flag/audit, users, dispatch, ingress and the
+syncer loops — the next extraction candidates.
+
+## D30 — Stations, fleet and audit routers extracted
+**Context:** `main.py` still held the station, fleet-triage and audit routes, and
+the station payload builders (`_build_bike_index`, `_build_station_payload`) were
+shared by both station and fleet code, so they couldn't simply move into one
+router.
+**Decision:** Moved the builders to `app/services/station_payloads.py`
+(`build_bike_index`, `build_station_payload`; `main` keeps private aliases), then
+extracted routers: `stations.py` (stations, station detail, docks summary,
+branches), `fleet.py` (misplaced, rentable summary, collect events, flag queue +
+refresh-positions, trip watch ×3, low-battery events) and `audit.py` (summary,
+findings, run, per-bike). `main` re-imports `get_all_stations_bff`,
+`get_misplaced_bikes`, `get_rentable_summary`, `get_collect_events`,
+`get_flag_queue`, `get_low_battery_events` and `get_audit_summary` for its cache
+warmer. Missing imports surfaced by smoke-testing were added (`re`, `StationPort`,
+`StationGeofence`, `SpatialIntelligenceEngine`, `get_trip_report_history`).
+**Consequence:** 20/20 moved and adjacent routes return HTTP 200; routers now
+cover admin, audit, fleet, insights, ops, parity, rentals, station_logs,
+stations and vehicles. `main.py` retains users, dispatch, ingress, maintenance,
+the write endpoints, the SSE stream and the background loops.
+
+## D31 — Trail marker freshness, window overlap, and UTC display
+**Context:** Three separate defects made the bike trail look "not updating":
+(a) the drawer's *last known position* preferred the latest rental-track end
+(bike 3238: Sep 29 00:18) over the bike row's newer position; (b) the rental
+query filtered only `started_at` into the window, so in-progress or multi-day
+rentals were dropped entirely; (c) `BikeTrail` and the drawer's Activity rows
+rendered naive-UTC timestamps with `new Date()` — no `Z` — so UTC was shown as
+if it were local (4h off here).
+**Decision:**
+- `build_bike_trail` now takes `last_position` as the **freshest** of: last
+  window point, latest rental-track end (30d), latest positioned event (30d),
+  and the bike row (`last_online` → `updated_at`). The "jump to last activity"
+  suggestion keys off **trail sources only**, so it still appears when the
+  position is fresh but the window holds no trail.
+- Rentals are selected by **window overlap** (`started_at <= until` AND
+  (`ended_at IS NULL` OR `ended_at >= since - 2h`)), and track points are clipped
+  to `[since, until]`.
+- Frontend timestamps go through `parseUtc` (appends `Z` for naive stamps) in
+  `BikeTrail` and the drawer's Activity rows, matching the rest of the app.
+**Consequence:** Markers stop looking frozen, a ride that starts before a window
+still contributes its in-window portion, and times display in local time. Verified
+on bike 3238: marker moved from Sep 29 00:18 → Sep 29 08:45 (local), and the 24h
+empty state now reads correctly with a working "Show last activity (7d)".
+
+## D32 — DB-backed integration tests + telemetry sweep tuning
+**Context:** Only pure-function unit tests existed; nothing exercised the real
+schema/queries, so the page-capped `active_count`, the stale trail marker and
+insane distances were all found by hand. Separately, the detail sweep (D27)
+rotated a single lane, so while a large `iotBatteryPct` backlog existed,
+active/flagged positions stopped refreshing entirely.
+**Decision:**
+- Added `pytest.ini` with `testpaths = tests/unit tests/integration`, so the
+  destructive `tests/*_test.py` harnesses are never collected by `pytest`.
+- Integration fixtures create a fresh temp SQLite schema per test and clear the
+  router caches around each test. 13 integration tests cover the trail
+  (geometry, window overlap, freshest-position), ops (distance filtering, idle
+  bikes, battery ETA), the rentals feed (`active_count` = true total) and the
+  detail sweep (backlog rotation, retired skip).
+- The sweep now runs **two lanes every cycle**: half the budget backfills bikes
+  with no `iotBatteryPct` (own cursor), the rest rotates active/flagged bikes for
+  fresh positions. Retired/defleeted bikes are skipped; when there is no priority
+  set the backlog takes the whole budget (rotation would just re-hit filled bikes).
+- `/metrics` exposes `joco_iot_battery_coverage_ratio` and
+  `joco_iot_battery_missing`.
+**Consequence:** `pytest` now catches regressions in these paths (24 tests), and
+telemetry coverage climbs while active/flagged positions stay fresh — observed
+two cursors advancing simultaneously with coverage rising in the live DB.
+
+## D33 — Replay resolves bike codes; undocked cadence; mirror staleness SLO
+**Context:** (a) Ops Intel Replay returned 0 events for a bike code: it filtered
+`fleet_events.entity_id == "36FUQP"` while the column stores the numeric bike id
+(90 events under id 2991). (b) Undocked, non-flagged bikes were absent from the
+detail-sweep priority pool, so their positions went stale. (c) The roadmap asked
+for a "≤N s behind legacy" SLO that did not exist.
+**Decision:**
+- `GET /replay` resolves a non-numeric `entity_id` to a bike by name
+  (case-insensitive) and returns `resolved` / `resolved_from`; an unknown code
+  returns `resolved:false` rather than a silent empty list. The UI placeholder is
+  "Bike code (36FUQP) or ID" and it shows "No bike found" when unresolved.
+- The detail sweep prioritises **undocked** bikes (`dock_status` null or not
+  DOCKED/DOCKED_UNASSIGNED), ordered **stalest-first** by `last_online`, so the
+  worst positions refresh first. Retired/defleeted bikes are excluded from both
+  lanes (a bug the new tests caught — the rotation lane was refreshing a RETIRED
+  bike).
+- `/audit/summary` gains a `slo` block: target 900s, `coverage_pct` (share of the
+  fleet synced within target), `avg_lag_seconds`, `max_lag_seconds`,
+  `event_stream_lag_seconds`, `meeting_target`. `/metrics` adds
+  `joco_undocked_stale_positions`.
+**Consequence:** Replay works with the codes operators actually see; undocked
+positions refresh worst-first; and the mirror reports a concrete staleness number
+(observed live: **99.8% coverage, event-stream lag ~42s, avg detail lag ~18min**).
