@@ -576,6 +576,13 @@ async def update_bike_status(bike_name: str, update: BikeStatusUpdateRequest, db
 
 
 
+@app.get("/api/v1/users/count", status_code=status.HTTP_200_OK, tags=["Users"])
+async def users_count(db: AsyncSession = Depends(get_db)):
+    """Lightweight user count for the sidebar — no per-page rental stats."""
+    total = (await db.execute(select(func.count(Customer.id)))).scalar() or 0
+    return {"total": total, "synced_total": total}
+
+
 @app.get("/api/v1/users", status_code=status.HTTP_200_OK, tags=["Users"])
 async def list_users(
     search: Optional[str] = None,

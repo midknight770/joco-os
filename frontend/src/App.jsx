@@ -195,6 +195,7 @@ export default function App() {
   const [statusFilter, setStatusFilter] = useState("ALL");
 
   const [usersFeed, setUsersFeed] = useState(null);
+  const [usersTotal, setUsersTotal] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
   const [railOpen, setRailOpen] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -300,6 +301,9 @@ export default function App() {
       }),
       getJson(`${API_BASE}/rentals/feed?limit=50${rentalStatusFilterRef.current && rentalStatusFilterRef.current !== "all" ? `&status=${rentalStatusFilterRef.current}` : ""}`).then((d) => {
         if (d) setRentalsFeed(d);
+      }),
+      getJson(`${API_BASE}/users/count`).then((d) => {
+        if (d) setUsersTotal(d.synced_total ?? d.total);
       }),
       getJson(`${API_BASE}/fleet/trip-watch`).then((d) => {
         if (d) setTripWatch(d);
@@ -625,7 +629,7 @@ export default function App() {
     { key: "fleet", Icon: Bike, label: "Fleet", count: legacyCounts?.vehicles?.value ?? vehicles.length },
     { key: "rentals", Icon: Activity, label: "Rentals", count: legacyCounts?.active_rentals?.value ?? rentalsFeed?.active_count },
     { key: "misplaced", Icon: MapPin, label: "Admin Dock", count: misplacedBikes.length },
-    { key: "users", Icon: UsersIcon, label: "Users", count: usersFeed?.synced_total },
+    { key: "users", Icon: UsersIcon, label: "Users", count: usersTotal ?? usersFeed?.synced_total },
     { key: "intel", Icon: Brain, label: "Ops Intel", count: null },
   ];
   const activeNav = navItems.find((n) => n.key === activeTab) || navItems[0];
