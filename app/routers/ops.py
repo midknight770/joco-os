@@ -3,7 +3,7 @@
 
 - Battery-depletion ETA (range + live speed)
 - Per-bike reliability trends (week-over-week command failures)
-- Fleet economics (utilisation, since the mirror carries no money fields)
+- Fleet economics (utilisation, accounts receivable + overage revenue)
 - Prometheus-style /metrics
 
 Everything reads the mirror; legacy is never touched.
@@ -14,11 +14,12 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import Bike, FleetEvent, Rental, SyncState
+from app.models import Bike, Customer, FleetEvent, Rental, SyncState
+from app.services.legacy_syncer import LegacyConfig, request_with_auth_retry
 
 logger = logging.getLogger("joco.ops")
 
@@ -218,9 +219,143 @@ async def economics(days: int = 30, db: AsyncSession = Depends(get_db)):
         if items and window_min else 0.0,
         "idle_bikes": sum(1 for i in items if i["rentals"] == 0),
     }
+
+    # ---- Financials: accounts receivable (debt) + overage revenue ----
+    debtors, total_outstanding = (await db.execute(
+        select(
+            func.count(Customer.id),
+            func.coalesce(func.sum(Customer.outstanding_debt), 0.0),
+        ).where(Customer.outstanding_debt > 0)
+    )).first()
+    debtors = int(debtors or 0)
+    total_outstanding = float(total_outstanding or 0.0)
+    top_debt = (await db.execute(
+        select(Customer.id, Customer.first_name, Customer.last_name, Customer.outstanding_debt)
+        .where(Customer.outstanding_debt > 0)
+        .order_by(desc(Customer.outstanding_debt))
+        .limit(15)
+    )).all()
+    mirror_customers = int((await db.execute(select(func.count(Customer.id)))).scalar() or 0)
+    legacy_customers = None
+    try:
+        resp = await request_with_auth_retry("GET", f"{LegacyConfig.BASE}/dashboard/customers/count")
+        if resp.status_code == 200:
+            legacy_customers = (resp.json() or {}).get("total")
+    except Exception as e:
+        logger.warning(f"legacy customer count failed: {e}")
+
+    debt = {
+        "total_outstanding": round(total_outstanding, 2),
+        "debtors": debtors,
+        "avg_debt": round(total_outstanding / debtors, 2) if debtors else 0.0,
+        "customers_mirror": mirror_customers,
+        "customers_legacy": legacy_customers,
+        "coverage_pct": round(mirror_customers / legacy_customers * 100, 2) if legacy_customers else None,
+        "top": [
+            {
+                "customer_id": cid,
+                "name": " ".join(x for x in [first, last] if x) or f"Customer #{cid}",
+                "debt": round(float(amount or 0.0), 2),
+            }
+            for cid, first, last, amount in top_debt
+        ],
+    }
+
+    week_rows = (await db.execute(
+        select(Rental.started_at, Rental.overage_total)
+        .where(Rental.started_at >= since)
+        .where(Rental.overage_total.isnot(None))
+    )).all()
+
+    def _weekkey(dt):
+        iso = dt.isocalendar()
+        return f"{iso[0]}-W{iso[1]:02d}"
+
+    over_weekly: dict = {}
+    for started_at, overage in week_rows:
+        if overage is None or started_at is None:
+            continue
+        key = _weekkey(started_at)
+        over_weekly[key] = over_weekly.get(key, 0.0) + float(overage)
+
+    # Subscription revenue: the pass CATALOG gives the price per pass type in a
+    # single legacy call (the rental list/customer feeds omit pricing). Revenue =
+    # distinct pass purchases x catalog base price, attributed to the earliest
+    # rental of each purchase. basePrice is pre-tax/pre-discount (an estimate).
+    catalog: dict = {}
+    try:
+        resp = await request_with_auth_retry(
+            "GET",
+            f"{LegacyConfig.BASE}/dashboard/passes",
+            params={"size": 100, "branchId": 1, "skipCount": "true"},
+        )
+        if resp.status_code == 200:
+            for p in (resp.json().get("data") or []):
+                if p.get("name"):
+                    catalog[p["name"]] = float(p.get("basePrice") or 0)
+    except Exception as e:
+        logger.warning(f"pass catalog fetch failed: {e}")
+
+    purchase_rows = (await db.execute(
+        select(Rental.purchase_id, Rental.pass_name, Rental.started_at)
+        .where(Rental.started_at >= since)
+        .where(Rental.purchase_id.isnot(None))
+    )).all()
+    purchases: dict = {}
+    for pid, pname, started_at in purchase_rows:
+        if started_at is None:
+            continue
+        cur = purchases.get(pid)
+        if cur is None or started_at < cur[0]:
+            purchases[pid] = (started_at, pname)
+    sub_weekly: dict = {}
+    priced_purchases = 0
+    for started_at, pname in purchases.values():
+        price = catalog.get(pname)
+        if price is None:
+            continue
+        priced_purchases += 1
+        key = _weekkey(started_at)
+        sub_weekly[key] = sub_weekly.get(key, 0.0) + price
+
+    weeks = sorted(set(sub_weekly) | set(over_weekly))
+    revenue_weekly = [
+        {
+            "week": k,
+            "subscription": round(sub_weekly.get(k, 0.0), 2),
+            "overage": round(over_weekly.get(k, 0.0), 2),
+            "total": round(sub_weekly.get(k, 0.0) + over_weekly.get(k, 0.0), 2),
+        }
+        for k in weeks
+    ]
+    subscription_total = round(sum(sub_weekly.values()), 2)
+    overage_total = round(sum(over_weekly.values()), 2)
+    purchases_total = int((await db.execute(
+        select(func.count(func.distinct(Rental.purchase_id)))
+        .where(Rental.started_at >= since)
+        .where(Rental.purchase_id.isnot(None))
+    )).scalar() or 0)
+    revenue = {
+        "subscription_total": subscription_total,
+        "overage_total": overage_total,
+        "total": round(subscription_total + overage_total, 2),
+        "purchases_priced": priced_purchases,
+        "purchases_total": purchases_total,
+        "catalog_passes": len(catalog),
+        "weekly": revenue_weekly,
+        "best_week": max(revenue_weekly, key=lambda w: w["total"], default=None),
+        "source": "subscription = distinct pass purchases x pass catalog base price (ex-tax); overage = per-rental extra charges",
+    }
+
     return _cache_set(
         f"economics:{days}",
-        {"summary": summary, "worst": items[:25], "best": items[-25:][::-1]},
+        {
+            "summary": summary,
+            "debt": debt,
+            "revenue": revenue,
+            "worst": items[:25],
+            "best": items[-25:][::-1],
+        },
     )
 
 

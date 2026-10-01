@@ -88,9 +88,9 @@ const ANOM_COLS = '104px 160px 66px 1fr 82px';
 const REPLAY_COLS = '150px 176px 1fr 120px';
 const ECON_COLS = '104px 118px 66px 80px 84px 84px 82px';
 
-function RowTable({ headers, columns, rows, rowKey, renderCells, selectedKey, onSelect, empty }) {
+function RowTable({ headers, columns, rows, rowKey, renderCells, selectedKey, onSelect, empty, style }) {
   return (
-    <div className="jo-panel" style={{ overflowY: 'auto', overflowX: 'hidden' }}>
+    <div className="jo-panel" style={{ overflowY: 'auto', overflowX: 'hidden', ...(style || {}) }}>
       <div
         className="jo-thead"
         style={{ gridTemplateColumns: columns, padding: '9px 12px', background: 'var(--jo-surface-2)', position: 'sticky', top: 0, zIndex: 1 }}
@@ -635,8 +635,63 @@ export default function OpsIntel({ onSelectBike }) {
                   </div>
                 ))}
               </div>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                {[
+                  [`Total revenue (${economics?.summary?.days ?? 30}d)`, economics?.revenue ? `$${economics.revenue.total.toLocaleString()}` : '—'],
+                  ['Subscription', economics?.revenue ? `$${economics.revenue.subscription_total.toLocaleString()}` : '—'],
+                  ['Overage / late fees', economics?.revenue ? `$${economics.revenue.overage_total.toLocaleString()}` : '—'],
+                  ['Outstanding debt', economics?.debt ? `$${economics.debt.total_outstanding.toLocaleString()}` : '—'],
+                  ['Debtors', economics?.debt?.debtors ?? '—'],
+                  ['Avg debt', economics?.debt ? `$${economics.debt.avg_debt.toLocaleString()}` : '—'],
+                ].map(([k, v]) => (
+                  <div key={k} style={{ background: 'var(--jo-surface)', border: '1px solid var(--jo-border)', borderRadius: 'var(--jo-radius)', padding: '9px 14px', minWidth: '128px' }}>
+                    <div style={{ fontSize: '9.5px', letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--jo-faint)' }}>{k}</div>
+                    <div className="jo-mono" style={{ fontSize: '17px', fontWeight: 700, color: 'var(--jo-fg-strong)', marginTop: '2px' }}>{v}</div>
+                  </div>
+                ))}
+              </div>
+
+              {(economics?.revenue?.weekly || []).length > 0 && (
+                <div>
+                  <div className="jo-label">Subscription revenue by week</div>
+                  <BarRow values={economics.revenue.weekly.map((w) => w.subscription)} color="var(--jo-success)" />
+                  <div className="jo-label" style={{ marginTop: '8px' }}>Overage revenue by week</div>
+                  <BarRow values={economics.revenue.weekly.map((w) => w.overage)} color="var(--jo-primary)" />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9px', color: 'var(--jo-faint)', marginTop: '3px' }}>
+                    <span>{economics.revenue.weekly[0]?.week}</span>
+                    <span>{economics.revenue.weekly[economics.revenue.weekly.length - 1]?.week}</span>
+                  </div>
+                </div>
+              )}
+
+              {(economics?.debt?.top || []).length > 0 && (
+                <RowTable
+                  headers={['Top debtors', 'Debt']}
+                  columns="1fr 120px"
+                  rows={economics.debt.top}
+                  rowKey={(r) => r.customer_id}
+                  onSelect={() => {}}
+                  empty="No outstanding debt."
+                  style={{ flexShrink: 0 }}
+                  renderCells={(r) => (
+                    <>
+                      <span style={{ fontSize: '12px', color: 'var(--jo-fg-strong)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {r.name} <span className="jo-rental-meta">#{r.customer_id}</span>
+                      </span>
+                      <span className="jo-rental-duration" style={{ textAlign: 'right', color: 'var(--jo-warning)' }}>${r.debt.toLocaleString()}</span>
+                    </>
+                  )}
+                />
+              )}
+
               <div style={{ fontSize: '11px', color: 'var(--jo-faint)' }}>
-                The mirror carries no price fields, so value is utilisation (rental minutes ÷ available time), not revenue.
+                <strong style={{ color: 'var(--jo-muted)' }}>Two revenue streams.</strong> Subscription = distinct pass
+                purchases × pass-catalog price ({economics?.revenue?.purchases_priced ?? 0}/{economics?.revenue?.purchases_total ?? 0}
+                priced; base price, ex-tax). Overage = per-rental extra / late charges. Debt is over{' '}
+                {economics?.debt?.customers_mirror?.toLocaleString?.() ?? '—'} of{' '}
+                {economics?.debt?.customers_legacy?.toLocaleString?.() ?? '—'} customers
+                {economics?.debt?.coverage_pct != null ? ` (${economics.debt.coverage_pct}%)` : ''}. Utilisation = rental
+                minutes ÷ available time.
               </div>
               {[
                 ['Least utilised (30d)', economics?.worst || []],
@@ -651,6 +706,7 @@ export default function OpsIntel({ onSelectBike }) {
                   selectedKey={selected?.bike_id}
                   onSelect={setSelected}
                   empty={economics ? 'No data.' : 'Loading…'}
+                  style={{ flexShrink: 0 }}
                   renderCells={(b) => (
                     <>
                       <span className="jo-mono" style={{ color: 'var(--jo-fg-strong)', fontSize: '12px' }}>{b.name}</span>

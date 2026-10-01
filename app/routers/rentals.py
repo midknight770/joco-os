@@ -65,6 +65,7 @@ async def get_legacy_counts(refresh: bool = False, db: AsyncSession = Depends(ge
             select(func.count()).select_from(Rental).where(Rental.status == "ACTIVE")
         )
     ).scalar() or 0)
+    mirror_customers = int((await db.execute(select(func.count()).select_from(Customer))).scalar() or 0)
 
     async def _legacy_count(path, params):
         try:
@@ -79,6 +80,7 @@ async def get_legacy_counts(refresh: bool = False, db: AsyncSession = Depends(ge
     legacy_active = await _legacy_count(
         "/dashboard/rentals/count", {"branchId": 1, "status": "ACTIVE"}
     )
+    legacy_customers = await _legacy_count("/dashboard/customers/count", None)
 
     def _pair(legacy, mirror):
         return {
@@ -117,6 +119,7 @@ async def get_legacy_counts(refresh: bool = False, db: AsyncSession = Depends(ge
     return _cache_set(cache_key, {
         "vehicles": _pair(legacy_bikes, mirror_bikes),
         "active_rentals": active_pair,
+        "customers": _pair(legacy_customers, mirror_customers),
         "auto_reconcile_threshold": threshold,
         "auto_reconciled": auto_reconciled,
         "generated_at": datetime.utcnow().isoformat(),
