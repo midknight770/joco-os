@@ -1207,7 +1207,7 @@ class LegacyFleetSyncer:
 
     @classmethod
     async def prune_rental_tracks(cls, db: AsyncSession):
-        cutoff = datetime.utcnow() - timedelta(days=getattr(settings, "RENTAL_TRACK_RETENTION_DAYS", 30))
+        cutoff = datetime.utcnow() - timedelta(days=int(get_options().get("rental_track_retention_days", 30)))
         await db.execute(delete(RentalTrack).where(RentalTrack.captured_at < cutoff))
         await db.commit()
 
@@ -1215,7 +1215,7 @@ class LegacyFleetSyncer:
     async def prune_fleet_events(cls, db: AsyncSession) -> int:
         """Delete fleet_events older than the retention window, in batches so we
         never hold a long write lock. Freed pages are reused by new (leaner) rows."""
-        days = int(getattr(settings, "FLEET_EVENT_RETENTION_DAYS", 14))
+        days = int(get_options().get("fleet_event_retention_days", 14))
         cutoff = datetime.utcnow() - timedelta(days=days)
         total = 0
         while True:
@@ -1242,7 +1242,7 @@ class LegacyFleetSyncer:
     async def prune_rentals(cls, db: AsyncSession) -> int:
         """Delete finished rentals older than the retention window. ACTIVE is
         never touched; older history stays available in the legacy DB."""
-        days = int(getattr(settings, "RENTAL_RETENTION_DAYS", 90))
+        days = int(get_options().get("rental_retention_days", 90))
         cutoff = datetime.utcnow() - timedelta(days=days)
         total = 0
         while True:
@@ -1268,14 +1268,39 @@ class LegacyFleetSyncer:
 
     @classmethod
     async def reclaim_space(cls):
-        """Reclaim free pages. Only effective once auto_vacuum=INCREMENTAL is
-        enabled (see maintenance_vacuum.py). No-op otherwise."""
+        """Reclaim free pages and truncate the WAL. incremental_vacuum only does
+        anything when auto_vacuum=INCREMENTAL (it is). Returns sizing info."""
+        result = {}
         try:
             async with cls._get_write_lock():
                 async with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
                     await conn.execute(text("PRAGMA incremental_vacuum"))
+                    await conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+                    page_count = (await conn.execute(text("PRAGMA page_count"))).scalar()
+                    freelist = (await conn.execute(text("PRAGMA freelist_count"))).scalar()
+            result = {"page_count": page_count, "freelist_count": freelist}
+            logger.info(f"🧹 Reclaim: {freelist} free pages remain (page_count {page_count})")
         except Exception as e:
-            logger.warning(f"incremental_vacuum skipped: {e}")
+            logger.warning(f"reclaim_space skipped: {e}")
+        return result
+
+    @classmethod
+    async def vacuum_full(cls):
+        """Full compaction: rewrites the whole DB, reclaiming every free page.
+        Needs roughly 2x free disk and blocks writes for the duration — run when
+        the machine is idle. Returns page/freelist counts."""
+        try:
+            async with cls._get_write_lock():
+                async with engine.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+                    await conn.execute(text("VACUUM"))
+                    await conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+                    page_count = (await conn.execute(text("PRAGMA page_count"))).scalar()
+                    freelist = (await conn.execute(text("PRAGMA freelist_count"))).scalar()
+            logger.info(f"🗜️ VACUUM complete: page_count {page_count}, freelist {freelist}")
+            return {"status": "ok", "page_count": page_count, "freelist_count": freelist}
+        except Exception as e:
+            logger.warning(f"VACUUM failed: {e}")
+            return {"status": "error", "detail": str(e)}
 
     # ---------- DAMAGE REPORTS ----------
     @classmethod

@@ -77,6 +77,24 @@ SCHEMA = {
         "Verbose sync logs",
         "Log every routine sync pass. Off keeps only warnings/errors (much less log IO).",
     ),
+    "fleet_event_retention_days": _opt(
+        7, "int", "Retention",
+        "Event retention (days)",
+        "Fleet events older than this are pruned. Shorter = smaller DB, cheaper queries.",
+        choices=[3, 7, 14, 30],
+    ),
+    "rental_retention_days": _opt(
+        90, "int", "Retention",
+        "Rental retention (days)",
+        "Finished rentals older than this are pruned. ACTIVE rentals are never touched.",
+        choices=[30, 60, 90],
+    ),
+    "rental_track_retention_days": _opt(
+        14, "int", "Retention",
+        "Track retention (days)",
+        "GPS track points older than this are pruned.",
+        choices=[7, 14, 30],
+    ),
 }
 
 

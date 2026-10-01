@@ -28,6 +28,8 @@ export default function DevOptionsDrawer({ isOpen, onClose }) {
   const [loading, setLoading] = useState(false);
   const [savingKey, setSavingKey] = useState(null);
   const [error, setError] = useState(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionResult, setActionResult] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,6 +84,22 @@ export default function DevOptionsDrawer({ isOpen, onClose }) {
       }
     } catch {
       setError('Reset failed');
+    }
+  };
+
+  const runAction = async (path, label) => {
+    setActionBusy(true);
+    setError(null);
+    setActionResult(null);
+    try {
+      const res = await fetch(`${API_BASE}/admin/maintenance/${path}`, { method: 'POST' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || `Failed (${res.status})`);
+      setActionResult(`${label}: ${JSON.stringify(body)}`);
+    } catch (e) {
+      setError(String(e.message || e));
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -204,6 +222,41 @@ export default function DevOptionsDrawer({ isOpen, onClose }) {
               })}
             </div>
           ))}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--jo-faint)', fontWeight: 700 }}>
+              Maintenance actions
+            </div>
+            <div
+              style={{
+                background: 'var(--jo-surface)',
+                border: '1px solid var(--jo-border)',
+                borderRadius: '10px',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--jo-fg-strong)' }}>Database upkeep</span>
+              <span style={{ fontSize: '10.5px', color: 'var(--jo-subtle)', lineHeight: 1.4 }}>
+                Prune past-retention rows, or reclaim free pages and truncate the WAL. Shrinks the DB and every query with it.
+              </span>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <button className="jo-chip" disabled={actionBusy} onClick={() => runAction('prune', 'Prune')}>
+                  Prune now
+                </button>
+                <button className="jo-chip" disabled={actionBusy} onClick={() => runAction('reclaim', 'Reclaim')}>
+                  Reclaim space
+                </button>
+                <button className="jo-chip" disabled={actionBusy} onClick={() => runAction('vacuum', 'Compact')}>
+                  Full compact
+                </button>
+              </div>
+              {actionResult && (
+                <span style={{ fontSize: '10.5px', color: 'var(--jo-muted)', wordBreak: 'break-all' }}>{actionResult}</span>
+              )}
+            </div>
+          </div>
         </div>
 
         <div style={{ display: 'flex', gap: '8px' }}>

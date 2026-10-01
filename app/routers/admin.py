@@ -159,6 +159,29 @@ async def admin_reset_options(db: AsyncSession = Depends(get_db)):
     return {"values": await runtime_options.reset(db)}
 
 
+@router.post("/maintenance/prune", tags=["Admin"])
+async def admin_prune(db: AsyncSession = Depends(get_db)):
+    """Prune past-retention events/rentals/tracks and reclaim space, now."""
+    events = await LegacyFleetSyncer.prune_fleet_events(db)
+    rentals = await LegacyFleetSyncer.prune_rentals(db)
+    await LegacyFleetSyncer.prune_rental_tracks(db)
+    reclaim = await LegacyFleetSyncer.reclaim_space()
+    return {"fleet_events": events, "rentals": rentals, "reclaim": reclaim}
+
+
+@router.post("/maintenance/reclaim", tags=["Admin"])
+async def admin_reclaim():
+    """Run incremental_vacuum + WAL truncate without pruning."""
+    return await LegacyFleetSyncer.reclaim_space()
+
+
+@router.post("/maintenance/vacuum", tags=["Admin"])
+async def admin_vacuum():
+    """Full DB compaction (VACUUM). Heavy and one-time — blocks writes while it
+    runs. Reclaims every free page left by pruning."""
+    return await LegacyFleetSyncer.vacuum_full()
+
+
 @router.post("/force-vehicle-sync")
 async def force_vehicle_sync(db: AsyncSession = Depends(get_db)):
     try:
