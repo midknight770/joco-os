@@ -237,6 +237,21 @@ class LegacyFleetSyncer:
         if broadcast_callback:
             await broadcast_callback("FULL_SYNC_COMPLETE", {"timestamp": datetime.utcnow().isoformat()})
 
+    SYNC_PAUSED_KEY = "sync_paused"
+
+    @classmethod
+    async def is_sync_paused(cls, db: AsyncSession) -> bool:
+        """Runtime kill-switch for the heavy sync loop. When paused the syncer
+        idles (no incremental/full work) but the API keeps serving, so the
+        cockpit stays up on real-but-not-refreshing data. Persisted in
+        SyncState, so it survives reloads/restarts."""
+        return (await cls._get_state(db, cls.SYNC_PAUSED_KEY)) == "1"
+
+    @classmethod
+    async def set_sync_paused(cls, db: AsyncSession, paused: bool) -> None:
+        await cls._set_state(db, cls.SYNC_PAUSED_KEY, "1" if paused else "0")
+        logger.warning("⏸  Sync PAUSED (API still serving)" if paused else "▶️  Sync RESUMED")
+
     @classmethod
     async def run_autonomous_loop(cls, broadcast_callback=None):
         if not bool(getattr(settings, "LEGACY_SYNC_ENABLED", False)):
@@ -255,11 +270,14 @@ class LegacyFleetSyncer:
             while True:
                 try:
                     async with AsyncSessionLocal() as db:
-                        await cls.incremental_sync(db, broadcast_callback)
-                        now = datetime.utcnow()
-                        if last_full is None or (now - last_full) >= full_every:
-                            await cls.full_sync(db, broadcast_callback)
-                            last_full = datetime.utcnow()
+                        if await cls.is_sync_paused(db):
+                            pass
+                        else:
+                            await cls.incremental_sync(db, broadcast_callback)
+                            now = datetime.utcnow()
+                            if last_full is None or (now - last_full) >= full_every:
+                                await cls.full_sync(db, broadcast_callback)
+                                last_full = datetime.utcnow()
                 except Exception as e:
                     logger.error(f"❌ Sync cycle error: {e}", exc_info=True)
                     await asyncio.sleep(5)

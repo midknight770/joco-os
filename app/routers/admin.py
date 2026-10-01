@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.config import settings
 from app.models import Bike
 from app.services.api_shared import (
     FULL_SYNC_STATE as _full_sync_state,
@@ -102,6 +103,26 @@ async def sync_all_histories(
 @router.post("/reconcile-rentals")
 async def reconcile_rentals(db: AsyncSession = Depends(get_db)):
     return await LegacyFleetSyncer.reconcile_active_rentals(db)
+
+
+@router.get("/sync/status")
+async def sync_status(db: AsyncSession = Depends(get_db)):
+    return {
+        "paused": await LegacyFleetSyncer.is_sync_paused(db),
+        "enabled": bool(getattr(settings, "LEGACY_SYNC_ENABLED", False)),
+    }
+
+
+@router.post("/sync/pause")
+async def sync_pause(db: AsyncSession = Depends(get_db)):
+    await LegacyFleetSyncer.set_sync_paused(db, True)
+    return {"paused": True}
+
+
+@router.post("/sync/resume")
+async def sync_resume(db: AsyncSession = Depends(get_db)):
+    await LegacyFleetSyncer.set_sync_paused(db, False)
+    return {"paused": False}
 
 
 @router.post("/force-vehicle-sync")
