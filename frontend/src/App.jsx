@@ -1465,10 +1465,11 @@ export default function App() {
                 flexDirection: "column",
               }}
             >
-              <div style={{ flex: 1, overflowY: "auto" }}>
+              <div style={{ flex: 1, overflow: "auto" }}>
                 <table
                   style={{
                     width: "100%",
+                    minWidth: "900px",
                     borderCollapse: "collapse",
                     textAlign: "left",
                     fontSize: "12px",
@@ -1793,7 +1794,7 @@ export default function App() {
                 <option value="FAILED">Failed</option>
                 <option value="CANCELLED">Cancelled</option>
               </select>
-              <span style={{ fontSize: "11px", color: "#9b9587" }}>
+              <span style={{ fontSize: "11px", color: "#9b9587", marginLeft: "auto" }}>
                 latest {visibleRentalItems.length} rentals · live (SSE + 20s poll)
               </span>
             </div>

@@ -132,6 +132,8 @@ export default function LiveFleetMap({
     if (!mapContainerRef.current) return;
     let cancelled = false;
     let map = null;
+    let resizeObserver = null;
+    const container = mapContainerRef.current;
 
     const hidePopup = () => {
       if (popupRef.current) popupRef.current.remove();
@@ -205,6 +207,16 @@ export default function LiveFleetMap({
 
       map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'bottom-right');
       mapRef.current = map;
+
+      // Keep the canvas in step with its container: toggling the telemetry rail
+      // (or the sidebar) changes the map's width without a window resize, which
+      // MapLibre doesn't observe on its own.
+      if (typeof ResizeObserver !== "undefined") {
+        resizeObserver = new ResizeObserver(() => {
+          if (mapRef.current) mapRef.current.resize();
+        });
+        resizeObserver.observe(container);
+      }
 
       const setupLayers = () => {
         if (map.getSource('vehicles-source')) return;
@@ -338,6 +350,7 @@ export default function LiveFleetMap({
       cancelled = true;
       hidePopup();
       popupRef.current = null;
+      if (resizeObserver) resizeObserver.disconnect();
       if (map) map.remove();
       mapRef.current = null;
     };
