@@ -8,19 +8,35 @@ import os
 
 class ReentrantAsyncLock:
     """Process-wide write lock for SQLite (single-writer). Re-entrant per task,
-    so nested write sections in the same coroutine cannot deadlock."""
+    so nested write sections in the same coroutine cannot deadlock.
+
+    The underlying ``asyncio.Lock`` is created lazily and rebound whenever the
+    running event loop changes: an ``asyncio.Lock`` built at import time (before
+    any loop exists) captures the wrong loop on Python 3.9 and raises
+    "Future attached to a different loop" the first time it has waiters."""
 
     def __init__(self):
-        self._lock = asyncio.Lock()
+        self._lock = None
+        self._loop = None
         self._owner = None
         self._depth = 0
 
+    def _lock_for_loop(self):
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop = loop
+            self._lock = asyncio.Lock()
+            self._owner = None
+            self._depth = 0
+        return self._lock
+
     async def __aenter__(self):
+        lock = self._lock_for_loop()
         task = asyncio.current_task()
         if self._owner is task:
             self._depth += 1
             return self
-        await self._lock.acquire()
+        await lock.acquire()
         self._owner = task
         self._depth = 1
         return self

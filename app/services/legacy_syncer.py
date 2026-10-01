@@ -448,13 +448,16 @@ class LegacyFleetSyncer:
             cursor = 0
         take = min(cls.STATION_DETAIL_SWEEP_PER_RUN, len(ids))
         slice_ids = [ids[(cursor + i) % len(ids)] for i in range(take)]
-        refreshed = 0
-        for sid in slice_ids:
+        async def _refresh_one(sid):
             try:
-                if await cls.sync_station_detail(db, sid) is not None:
-                    refreshed += 1
+                async with AsyncSessionLocal() as task_db:
+                    return await cls.sync_station_detail(task_db, sid) is not None
             except Exception as e:
                 logger.warning(f"Station detail sweep failed for {sid}: {e}")
+                return False
+
+        results = await cls._gather_bounded(slice_ids, _refresh_one)
+        refreshed = sum(1 for ok in results if ok)
         await cls._set_state(db, cls.STATION_DETAIL_SWEEP_CURSOR, str((cursor + take) % len(ids)))
         logger.info(f"✅ Station detail sweep: {refreshed}/{take} stations (telemetry refreshed)")
         return {"refreshed": refreshed, "slice": take}
@@ -751,6 +754,22 @@ class LegacyFleetSyncer:
         if not hasattr(cls, "_rental_fetch_sem"):
             cls._rental_fetch_sem = asyncio.Semaphore(5)
         return cls._rental_fetch_sem
+
+    @classmethod
+    async def _gather_bounded(cls, items, worker, limit=None):
+        """Run an async worker over items with bounded concurrency.
+
+        Only safe for network-bound work (read-only legacy GETs / pure fetches).
+        DB writes stay serialized by DB_WRITE_LOCK; callers must apply results
+        through the lock on a single session. Result order matches `items`."""
+        limit = int(limit or getattr(settings, "SYNC_FETCH_CONCURRENCY", 6))
+        sem = asyncio.Semaphore(max(1, limit))
+
+        async def _run(item):
+            async with sem:
+                return await worker(item)
+
+        return await asyncio.gather(*(_run(i) for i in items))
 
     @classmethod
     async def _upsert_one_rental(cls, db: AsyncSession, r: dict, track_cutoff: datetime):
@@ -1545,18 +1564,25 @@ class LegacyFleetSyncer:
         await db.commit()
         ids = list(dict.fromkeys(backlog_ids + rotation_ids))
 
-        refreshed = 0
-        for bid in ids:
+        async def _fetch_one(bid):
             try:
-                payload = await cls.fetch_vehicle_detail_payload(bid)
-                if payload is not None:
-                    async with cls._get_write_lock():
-                        await cls._apply_vehicle_detail(db, bid, payload)
-                        await db.commit()
-                    refreshed += 1
+                return bid, await cls.fetch_vehicle_detail_payload(bid)
+            except Exception as e:
+                logger.warning(f"Vehicle detail fetch failed for {bid}: {e}")
+                return bid, None
+
+        refreshed = 0
+        results = await cls._gather_bounded(ids, _fetch_one)
+        for bid, payload in results:
+            if payload is None:
+                continue
+            try:
+                async with cls._get_write_lock():
+                    await cls._apply_vehicle_detail(db, bid, payload)
+                    await db.commit()
+                refreshed += 1
             except Exception as e:
                 logger.warning(f"Vehicle detail refresh failed for {bid}: {e}")
-            await asyncio.sleep(0.05)
         if refreshed:
             logger.info(
                 f"📡 Vehicle detail refresh: {refreshed}/{len(ids)} bikes "
