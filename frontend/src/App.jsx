@@ -11,6 +11,7 @@ import CollectsDrawer from "./components/CollectsDrawer.jsx";
 import LowBatteryDrawer from "./components/LowBatteryDrawer.jsx";
 import LiveRentalsDrawer from "./components/LiveRentalsDrawer.jsx";
 import VirtualList from "./components/VirtualList.jsx";
+import DevOptionsDrawer from "./components/DevOptionsDrawer.jsx";
 import AuditDrawer from "./components/AuditDrawer.jsx";
 import FlagQueueDrawer from "./components/FlagQueueDrawer.jsx";
 import TripWatchDrawer from "./components/TripWatchDrawer.jsx";
@@ -32,6 +33,7 @@ import {
   PanelRight,
   RefreshCw,
   Rocket,
+  SlidersHorizontal,
   TriangleAlert,
   Users as UsersIcon,
   X,
@@ -180,6 +182,7 @@ export default function App() {
   const [collectEvents, setCollectEvents] = useState({});
   const [showLowBatteryDrawer, setShowLowBatteryDrawer] = useState(false);
   const [showLiveRentalsDrawer, setShowLiveRentalsDrawer] = useState(false);
+  const [showDevOptions, setShowDevOptions] = useState(false);
   const [lowBatteryEvents, setLowBatteryEvents] = useState({});
   const [showAuditDrawer, setShowAuditDrawer] = useState(false);
   const [auditSummary, setAuditSummary] = useState(null);
@@ -658,6 +661,7 @@ export default function App() {
     { id: "action:discrepancies", label: "Open discrepancies", keywords: "contradiction safety", Icon: TriangleAlert, run: () => setShowDiscrepancyDrawer(true) },
     { id: "action:flags", label: "Open flag queue", keywords: "collect inspect support", Icon: TriangleAlert, run: () => setShowFlagDrawer(true) },
     { id: "action:battery", label: "Open low-battery overview", keywords: "dead collect", Icon: Zap, run: () => setShowLowBatteryDrawer(true) },
+    { id: "action:devoptions", label: "Developer options", keywords: "settings performance sync cadence warm cache retention toggles", Icon: SlidersHorizontal, run: () => setShowDevOptions(true) },
   ];
 
   return (
@@ -769,6 +773,14 @@ export default function App() {
             onClick={() => setRailOpen((o) => !o)}
           >
             <PanelRight size={14} strokeWidth={1.75} />
+          </button>
+          <button
+            className="jo-action"
+            aria-label="Open developer options"
+            title="Developer options"
+            onClick={() => setShowDevOptions(true)}
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.75} />
           </button>
           <button
             className="jo-action"
@@ -2312,6 +2324,11 @@ export default function App() {
           setShowLiveRentalsDrawer(false);
           setActiveTab("rentals");
         }}
+      />
+
+      <DevOptionsDrawer
+        isOpen={showDevOptions}
+        onClose={() => setShowDevOptions(false)}
       />
 
       <AuditDrawer

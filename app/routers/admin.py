@@ -4,15 +4,17 @@ full-sync trigger, and local recompute helpers."""
 import asyncio
 import logging
 from datetime import datetime
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.config import settings
 from app.models import Bike
+from app.services import runtime_options
 from app.services.api_shared import (
     FULL_SYNC_STATE as _full_sync_state,
     broadcast_event,
@@ -130,6 +132,31 @@ async def sync_pause(db: AsyncSession = Depends(get_db)):
 async def sync_resume(db: AsyncSession = Depends(get_db)):
     await LegacyFleetSyncer.set_sync_paused(db, False)
     return {"paused": False}
+
+
+class OptionsPatch(BaseModel):
+    values: Dict[str, Any]
+
+
+@router.get("/options", tags=["Admin"])
+async def admin_get_options():
+    """The Developer Options panel: every runtime-tunable knob, its schema and
+    current value. Read-only here; PATCH to change."""
+    return runtime_options.describe()
+
+
+@router.patch("/options", tags=["Admin"])
+async def admin_set_options(patch: OptionsPatch, db: AsyncSession = Depends(get_db)):
+    try:
+        values = await runtime_options.update(db, patch.values)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"values": values}
+
+
+@router.post("/options/reset", tags=["Admin"])
+async def admin_reset_options(db: AsyncSession = Depends(get_db)):
+    return {"values": await runtime_options.reset(db)}
 
 
 @router.post("/force-vehicle-sync")

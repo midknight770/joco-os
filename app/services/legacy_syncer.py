@@ -16,6 +16,7 @@ from app.models import (
 )
 from app.database import AsyncSessionLocal, engine, DB_WRITE_LOCK
 from app.config import settings
+from app.services.runtime_options import get_options
 from app.constants import (
     ATTENTION_SERVICE_STATES,
     FLAGGED_SERVICE_STATES,
@@ -263,15 +264,13 @@ class LegacyFleetSyncer:
             return
         try:
             await token_manager.login()
-            interval = max(5, int(getattr(settings, "LEGACY_SYNC_INTERVAL_SECONDS", 30)))
-            full_every = timedelta(minutes=max(1, int(getattr(settings, "FULL_SYNC_INTERVAL_MINUTES", 60))))
-            logger.info(
-                f"🚀 Legacy Fleet Syncer started. Incremental every {interval}s, "
-                f"full reconciliation every {full_every}."
-            )
-            last_full = datetime.utcnow() - full_every + timedelta(minutes=2)
+            logger.info("🚀 Legacy Fleet Syncer started (cadence from runtime options).")
+            last_full = datetime.utcnow()
             await asyncio.sleep(15)
             while True:
+                opts = get_options()
+                interval = max(5, int(opts.get("sync_interval_seconds", 30)))
+                full_every = timedelta(minutes=max(1, int(opts.get("full_sync_interval_minutes", 60))))
                 try:
                     async with AsyncSessionLocal() as db:
                         if await cls.is_sync_paused(db):
@@ -1345,7 +1344,7 @@ class LegacyFleetSyncer:
         Also refreshes bike GPS from the newest event position."""
         now = datetime.utcnow()
         page_size = int(getattr(settings, "EVENT_STREAM_PAGE_SIZE", 500))
-        max_pages = int(getattr(settings, "EVENT_STREAM_MAX_PAGES", 40))
+        max_pages = int(get_options().get("event_stream_max_pages", 8))
         max_lookback = timedelta(hours=int(getattr(settings, "EVENT_STREAM_MAX_LOOKBACK_HOURS", 6)))
 
         watermark = await cls._get_state(db, "event_stream_watermark")
@@ -1682,7 +1681,9 @@ class LegacyFleetSyncer:
         it never competes with live sync. ``pass_price_checked_at`` records that
         a purchase was examined even when it carries no pricing, so unpriceable
         purchases cannot block the head of the queue. Read-only against legacy."""
-        per_run = int(per_run or getattr(settings, "PASS_PRICE_SYNC_PER_CYCLE", 10))
+        per_run = per_run if per_run is not None else int(get_options().get("pass_price_sync_per_cycle", 0))
+        if per_run <= 0:
+            return {"updated_purchases": 0, "scanned": 0, "disabled": True}
         cutoff = datetime.utcnow() - timedelta(days=lookback_days)
 
         pending = (await db.execute(

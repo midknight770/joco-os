@@ -83,6 +83,7 @@ from app.services.legacy_syncer import (
     LegacyFleetSyncer,
     process_legacy_batch,
 )
+from app.services.runtime_options import load as load_runtime_options, get_options
 from app.services.optimizer import ShiftDispatchOptimizer
 from app.services.route_text import format_slack_route
 from app.services.crdt_sync import OfflineCRDTReconciler, BatchOfflineSyncRequest
@@ -133,6 +134,8 @@ async def on_startup():
             await conn.execute(text("PRAGMA synchronous=NORMAL;"))
         except Exception:
             pass
+    async with AsyncSessionLocal() as _opts_db:
+        await load_runtime_options(_opts_db)
     asyncio.create_task(LegacyFleetSyncer.run_autonomous_loop(broadcast_callback=broadcast_event))
     asyncio.create_task(_warm_heavy_caches())
     asyncio.create_task(_trip_watch_loop())
@@ -197,6 +200,14 @@ async def _trip_watch_loop():
 
 async def _warm_heavy_caches():
     while True:
+        opts = get_options()
+        every = int(opts.get("warm_cache_seconds", 30))
+        if every <= 0:
+            await asyncio.sleep(15)
+            continue
+        if opts.get("warm_cache_only_with_clients", True) and not subscribers:
+            await asyncio.sleep(min(every, 5))
+            continue
         try:
             async with AsyncSessionLocal() as db:
                 await get_vehicles(db)
@@ -212,7 +223,7 @@ async def _warm_heavy_caches():
                 await get_branches(db)
         except Exception:
             pass
-        await asyncio.sleep(6)
+        await asyncio.sleep(every)
 
 
 @app.get("/healthz", status_code=status.HTTP_200_OK, tags=["Probes"])
