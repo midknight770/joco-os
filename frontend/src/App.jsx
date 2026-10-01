@@ -582,6 +582,8 @@ export default function App() {
       return matchesSearch && (v.battery_pct || 0) < 20;
     if (statusFilter === "PINNED")
       return matchesSearch && v.is_locally_pinned;
+    if (statusFilter === "OUT_OF_SYNC")
+      return matchesSearch && v.sync_state === "OUT_OF_SYNC";
     return matchesSearch;
   });
 
@@ -593,6 +595,7 @@ export default function App() {
   );
   const lowBattCount = vehicles.filter((v) => (v.battery_pct || 0) < 20).length;
   const pinnedCount = vehicles.filter((v) => v.is_locally_pinned).length;
+  const outOfSyncCount = vehicles.filter((v) => v.sync_state === "OUT_OF_SYNC").length;
   const functionalCount = vehicles.filter(
     (v) => v.service_state_code === "FUNCTIONAL"
   ).length;
@@ -1420,6 +1423,7 @@ export default function App() {
                   { id: "ALL", label: `All (${vehicles.length})` },
                   { id: "LOW_BATTERY", label: `⚠️ Low Batt (${lowBattCount})` },
                   { id: "PINNED", label: `🛡️ Pinned Local (${pinnedCount})` },
+                  { id: "OUT_OF_SYNC", label: `🔌 Out of sync (${outOfSyncCount})` },
                   { id: "FUNCTIONAL", label: `🟢 Functional (${functionalCount})` },
                   { id: "SERVICE_WORKSHOP", label: "🔷 Workshop" },
                   { id: "COLLECT", label: "🔴 Collect" },

@@ -278,9 +278,24 @@ class AuditEngine:
             for bike in bikes:
                 res = await cls.audit_bike(db, bike)
                 checked += res.get("checked", 0)
-                for f in res.get("findings", []):
+                findings = res.get("findings", [])
+                for f in findings:
                     counts[f["classification"]] = counts.get(f["classification"], 0) + 1
                     all_findings.append({**f, "entity_type": "BIKE", "entity_id": str(bike.id), "entity_name": bike.name})
+                # Label the bike out of sync when the audit proves DRIFT (we have
+                # caught up with legacy and still disagree); clear it when clean.
+                if res.get("error"):
+                    pass
+                else:
+                    drift_fields = sorted({f["field"] for f in findings if f.get("classification") == "DRIFT"})
+                    if drift_fields:
+                        bike.sync_state = "OUT_OF_SYNC"
+                        bike.sync_state_reason = "audit drift: " + ", ".join(drift_fields[:6])
+                        bike.sync_state_at = datetime.utcnow()
+                    else:
+                        bike.sync_state = "IN_SYNC"
+                        bike.sync_state_reason = None
+                        bike.sync_state_at = datetime.utcnow()
             if bikes:
                 await cls._set_cursor(db, bikes[-1].id)
 
