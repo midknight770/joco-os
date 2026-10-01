@@ -9,6 +9,7 @@ import AssetTelemetryDrawer from "./components/AssetTelemetryDrawer.jsx";
 import UnconfirmedRentableDrawer from "./components/UnconfirmedRentableDrawer.jsx";
 import CollectsDrawer from "./components/CollectsDrawer.jsx";
 import LowBatteryDrawer from "./components/LowBatteryDrawer.jsx";
+import LiveRentalsDrawer from "./components/LiveRentalsDrawer.jsx";
 import AuditDrawer from "./components/AuditDrawer.jsx";
 import FlagQueueDrawer from "./components/FlagQueueDrawer.jsx";
 import TripWatchDrawer from "./components/TripWatchDrawer.jsx";
@@ -175,6 +176,7 @@ export default function App() {
   const [showCollectsDrawer, setShowCollectsDrawer] = useState(false);
   const [collectEvents, setCollectEvents] = useState({});
   const [showLowBatteryDrawer, setShowLowBatteryDrawer] = useState(false);
+  const [showLiveRentalsDrawer, setShowLiveRentalsDrawer] = useState(false);
   const [lowBatteryEvents, setLowBatteryEvents] = useState({});
   const [showAuditDrawer, setShowAuditDrawer] = useState(false);
   const [auditSummary, setAuditSummary] = useState(null);
@@ -791,9 +793,9 @@ export default function App() {
             value: (legacyCounts?.active_rentals?.value ?? rentalsFeed?.active_count ?? 0).toLocaleString() + " Units",
             sub: legacyCounts
               ? "legacy " + legacyCounts.active_rentals.value.toLocaleString() + " · mirror " + legacyCounts.active_rentals.mirror.toLocaleString()
-              : "pull authoritative total →",
+              : "view all live rentals →",
             subColor: "var(--jo-info-bright)",
-            onClick: () => loadLegacyCounts(),
+            onClick: () => setShowLiveRentalsDrawer(true),
             badge: legacyCounts ? "Authoritative" : "Live",
             badgeColor: "var(--jo-info-bright)",
           },
@@ -2267,6 +2269,20 @@ export default function App() {
           const v = vehicles.find((x) => x.id === bikeId);
           if (v) setSelectedVehicle(v);
           setShowLowBatteryDrawer(false);
+        }}
+      />
+
+      <LiveRentalsDrawer
+        isOpen={showLiveRentalsDrawer}
+        onClose={() => setShowLiveRentalsDrawer(false)}
+        onSelectBike={(bikeId) => {
+          const v = vehicles.find((x) => x.id === bikeId);
+          if (v) setSelectedVehicle(v);
+          setShowLiveRentalsDrawer(false);
+        }}
+        onOpenRentalsTab={() => {
+          setShowLiveRentalsDrawer(false);
+          setActiveTab("rentals");
         }}
       />
 
