@@ -189,12 +189,26 @@ async def request_with_auth_retry(method, url, **kwargs):
 class LegacyFleetSyncer:
     VEHICLE_DETAIL_CURSOR = "vehicle_detail_cursor"
     IOT_BACKFILL_CURSOR = "iot_backfill_cursor"
+    _cycle_count = 0
+
+    @classmethod
+    def _vlog(cls, msg):
+        """Routine per-pass logging: debug by default (invisible at LOG_LEVEL=INFO),
+        promoted to info when the Developer Options 'verbose sync logs' is on."""
+        if get_options().get("verbose_sync_logs"):
+            logger.info(msg)
+        else:
+            logger.debug(msg)
 
     @classmethod
     async def incremental_sync(cls, db: AsyncSession, broadcast_callback=None):
         """Cheap, high-frequency sync: station dock states, the most recently
         updated vehicles, the rental delta, and active-trip rentals."""
-        await cls.sync_stations(db)
+        cls._cycle_count += 1
+        opts = get_options()
+        every = max(1, int(opts.get("stations_sync_every_cycles", 6)))
+        if (cls._cycle_count - 1) % every == 0:
+            await cls.sync_stations(db)
         await cls._sync_recent_vehicles(db)
         await cls.sync_rentals_delta(db, broadcast_callback=broadcast_callback)
         await cls.sync_customers_delta(db)
@@ -314,7 +328,7 @@ class LegacyFleetSyncer:
                 if next_page is None:
                     break
                 index = next_page
-            logger.info(
+            cls._vlog(
                 f"✅ Synced {total_stations} stations "
                 f"({total_ports} ports) over {pages} page(s)"
             )
@@ -540,14 +554,16 @@ class LegacyFleetSyncer:
         if resp.status_code != 200:
             return
         vehicles = resp.json().get("data", [])
+        synced = 0
         for v in vehicles:
             try:
                 await cls._process_single_vehicle(v, db)
+                synced += 1
             except Exception as e:
                 logger.error(f"Error processing recent vehicle {v.get('id')}: {e}")
                 await db.rollback()
                 continue
-            logger.info(f"✅ Synced {len(vehicles)} recent vehicles")
+        cls._vlog(f"✅ Synced {synced}/{len(vehicles)} recent vehicles")
         await asyncio.sleep(0.05)
 
     # ---------- PUSH BATCH (was missing – caused AttributeError) ----------
@@ -959,7 +975,7 @@ class LegacyFleetSyncer:
         if resume and done:
             await cls._set_state(db, "rentals_backfill_cursor", "")
 
-        logger.info(f"✅ Rental sync: {total} rows (done={done})")
+        cls._vlog(f"✅ Rental sync: {total} rows (done={done})")
         return {"synced": total, "done": done, "next_cursor": cursor}
 
     @classmethod
@@ -1012,7 +1028,7 @@ class LegacyFleetSyncer:
             except Exception as e:
                 logger.warning(f"Active rental sync failed for bike {bike_id}: {e}")
 
-        logger.info(f"✅ Active rental sync: {total} rows for {len(bike_ids)} bikes")
+        cls._vlog(f"✅ Active rental sync: {total} rows for {len(bike_ids)} bikes")
         if total > 0 and broadcast_callback:
             await broadcast_callback("RENTALS_SYNCED", {
                 "source": "active_rentals",
@@ -1179,7 +1195,7 @@ class LegacyFleetSyncer:
         if done and resume:
             await cls._set_state(db, key, "DONE")
 
-        logger.info(f"✅ Vehicle {vehicle_id} rentals: {total} rows (done={done})")
+        cls._vlog(f"✅ Vehicle {vehicle_id} rentals: {total} rows (done={done})")
         if total > 0 and broadcast_callback:
             await broadcast_callback("RENTALS_SYNCED", {
                 "source": "vehicle_rentals",
@@ -1458,7 +1474,7 @@ class LegacyFleetSyncer:
             await db.commit()
 
         await cls._set_state(db, "event_stream_watermark", latest_ts.isoformat())
-        logger.info(f"✅ Event stream: {total} rows over {index + 1} page(s)")
+        cls._vlog(f"✅ Event stream: {total} rows over {index + 1} page(s)")
         if total and broadcast_callback:
             await broadcast_callback("EVENTS_SYNCED", {"inserted": total, "timestamp": datetime.utcnow().isoformat()})
         if rental_gaps:
@@ -1532,7 +1548,7 @@ class LegacyFleetSyncer:
                 res = await cls.sync_vehicle_rentals(
                     db, bike_id, max_pages=3, resume=False, broadcast_callback=broadcast_callback
                 )
-                logger.info(
+                cls._vlog(
                     f"🔁 Rental gap backfill bike {bike_id}: {res.get('synced', 0)} rows "
                     f"(missing {sorted(missing_by_bike[bike_id])})"
                 )
@@ -1638,7 +1654,7 @@ class LegacyFleetSyncer:
             except Exception as e:
                 logger.warning(f"Vehicle detail refresh failed for {bid}: {e}")
         if refreshed:
-            logger.info(
+            cls._vlog(
                 f"📡 Vehicle detail refresh: {refreshed}/{len(ids)} bikes "
                 f"({len(missing)} missing iotBatteryPct)"
             )
@@ -1724,7 +1740,7 @@ class LegacyFleetSyncer:
                     updated += 1
             await db.commit()
         if updated:
-            logger.info(f"💳 Pass prices: {updated} purchases refined to exact (per_run={per_run})")
+            cls._vlog(f"💳 Pass prices: {updated} purchases refined to exact (per_run={per_run})")
         return {"updated_purchases": updated, "scanned": len(samples)}
 
     @classmethod
@@ -1858,7 +1874,7 @@ class LegacyFleetSyncer:
                 refreshed += 1
             except Exception as e:
                 logger.warning(f"Flag events backfill failed for bike {b.id}: {e}")
-        logger.info(f"✅ Flag events backfill: {refreshed}/{len(slice_bikes)} flagged bikes (stalest first)")
+        cls._vlog(f"✅ Flag events backfill: {refreshed}/{len(slice_bikes)} flagged bikes (stalest first)")
         return {"refreshed": refreshed, "slice": len(slice_bikes)}
 
     # ---------- CUSTOMERS (support/ops users) ----------
@@ -1973,7 +1989,7 @@ class LegacyFleetSyncer:
             await db.rollback()
             logger.warning(f"Customer delta sync error (isolated): {e}")
         if total:
-            logger.info(f"✅ Customer delta: {total} rows")
+            cls._vlog(f"✅ Customer delta: {total} rows")
         return {"synced": total}
 
     @classmethod
@@ -2048,7 +2064,7 @@ class LegacyFleetSyncer:
             if not has_more:
                 done = True
                 break
-        logger.info(f"✅ Customer backfill: {total} rows (done={done})")
+        cls._vlog(f"✅ Customer backfill: {total} rows (done={done})")
         return {"synced": total, "done": done}
 
     @classmethod

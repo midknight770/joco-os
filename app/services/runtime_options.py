@@ -66,6 +66,17 @@ SCHEMA = {
         "Minutes between full reconciliation sweeps (prunes + audit).",
         choices=[30, 60, 120, 240],
     ),
+    "stations_sync_every_cycles": _opt(
+        6, "int", "Sync cadence",
+        "Station sweep every N cycles",
+        "Stations/ports are re-upserted only every Nth incremental pass (1 = every cycle).",
+        choices=[1, 3, 6, 12],
+    ),
+    "verbose_sync_logs": _opt(
+        False, "bool", "Logging",
+        "Verbose sync logs",
+        "Log every routine sync pass. Off keeps only warnings/errors (much less log IO).",
+    ),
 }
 
 
