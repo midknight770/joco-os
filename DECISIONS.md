@@ -487,3 +487,22 @@ for a "≤N s behind legacy" SLO that did not exist.
 **Consequence:** Replay works with the codes operators actually see; undocked
 positions refresh worst-first; and the mirror reports a concrete staleness number
 (observed live: **99.8% coverage, event-stream lag ~42s, avg detail lag ~18min**).
+
+## D34 — Station rentable count attributes by port claim, not dock state
+**Context:** A station drawer showed "Rentable Units 5 / 14" where legacy showed
+"Available Vehicles 11 / 14". The dock states matched legacy exactly (7 occupied,
+7 vacant), so it was not staleness. `build_bike_index` attributed a bike to a
+station only when its port reported `state == "OCCUPIED"`; legacy counts every
+bike whose dock claim (`bikes.port_id → station_ports.id`) points at the station.
+The dock `state` feed lags the bike feed, so bikes that had just docked (or whose
+dock state had not caught up) were dropped — undercounting the station.
+**Decision:** Attribute a bike to the station that owns its port regardless of the
+port's reported state (dedup by port; dock telemetry `station_ports.vehicle_id`
+still wins when present). This follows the existing rule in AGENTS ("station
+attribution is by `bikes.port_id → station_ports.id`, never the legacy stationId
+guess") — the OCCUPIED-only restriction was an extra heuristic that conflicted
+with it. Effective rentable may now exceed occupied docks for a station, matching
+legacy, and `reconciliation.delta_hardware_vs_business` can go negative.
+**Consequence:** Station 397 went 5 → 9 (legacy 11); system-wide effective
+rentable 324 → 376 against 1004 occupied docks. Verified with `?refresh=true` that
+the gap was semantic, not stale dock state.

@@ -11,17 +11,19 @@ def build_bike_index(stations, all_bikes):
     """Resolve bikes to stations using TWO sources, in priority order:
     1. Dock-side telemetry — `station_ports.vehicle_id` from /stations/{id}
        (authoritative: the dock itself reports which bike is in it).
-    2. The bike's own claim — `bikes.port_id` (stale when the bulk feed lags).
-    A bike is attributed to a station only via an OCCUPIED port, which keeps
-    per-station rentable counts from exceeding physical dock occupancy."""
+    2. The bike's own claim — `bikes.port_id`.
+
+    A bike is attributed to the station that owns its port, regardless of the
+    port's reported state. The dock `state` feed lags the bike feed, so
+    restricting to OCCUPIED ports silently dropped bikes that had just docked
+    (or whose dock state hadn't caught up), undercounting the station's rentable
+    count vs legacy. Deduped by port so a bike is counted once."""
     port_by_id = {}
     port_to_station = {}
-    port_is_occupied = {}
     for station in stations:
         for port in station.ports:
             port_by_id[port.id] = port
             port_to_station[port.id] = station.id
-            port_is_occupied[port.id] = (port.state == "OCCUPIED")
 
     bike_by_id = {b.id: b for b in all_bikes}
 
@@ -33,7 +35,7 @@ def build_bike_index(stations, all_bikes):
         if port.id in bikes_by_port:
             return
         bikes_by_port[port.id] = bike
-        if port_is_occupied.get(port.id) and port.id not in seen_ports:
+        if port.id not in seen_ports:
             seen_ports.add(port.id)
             station_id = port_to_station.get(port.id)
             if station_id is not None:
