@@ -2073,7 +2073,7 @@ export default function App() {
                   <span>Phone</span>
                   <span>Status</span>
                   <span>Verification</span>
-                  <span>Rentals</span>
+                  <span style={{ textAlign: "center" }}>Rentals</span>
                   <span>Last rental</span>
                   <span>Registered</span>
                 </div>
@@ -2134,7 +2134,7 @@ export default function App() {
                           <span style={badge(u.phone_verified)}>Phone</span>
                           <span style={badge(u.email_verified)}>Email</span>
                         </span>
-                        <span className="jo-rental-duration">{u.rentals_count || 0}</span>
+                        <span className="jo-rental-duration" style={{ textAlign: "center" }}>{u.rentals_count || 0}</span>
                         <span className="jo-rental-time">
                           {u.last_rental_at ? formatWhen(u.last_rental_at) : "—"}
                         </span>
