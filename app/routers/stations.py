@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.database import get_db
 from app.models import Bike, Station
 from app.services.api_shared import cache_get as _cache_get, cache_set as _cache_set
+from app.services.legacy_syncer import LegacyFleetSyncer
 from app.services.station_payloads import (
     build_bike_index as _build_bike_index,
     build_station_payload as _build_station_payload,

@@ -9,7 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -27,10 +27,12 @@ from app.services.api_shared import (
     broadcast_event,
     cache_get as _cache_get,
     cache_set as _cache_set,
+    RESPONSE_CACHE as _RESPONSE_CACHE,
 )
 from app.services.legacy_syncer import LegacyFleetSyncer
 from app.services.spatial_engine import SpatialIntelligenceEngine, StationGeofence
 from app.services.trip_watch import (
+    CALL_OUTCOMES,
     generate_trip_report,
     get_latest_trip_report,
     get_trip_report_history,

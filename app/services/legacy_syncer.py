@@ -5,12 +5,11 @@ import httpx
 import json
 import os
 from datetime import datetime, timedelta
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, delete, text, or_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
 from app.models import (
     Bike, Station, StationPort, FleetEvent,
     Customer, Rental, RentalTrack, SyncState, VehicleDamage
@@ -156,6 +155,10 @@ class LegacyConfig:
 
 
 async def request_with_auth_retry(method, url, **kwargs):
+    if str(method).upper() != "GET":
+        raise ValueError(
+            "The legacy Jocofleet API is strictly read-only: only GET is permitted."
+        )
     if not token_manager.access_token:
         if not await token_manager.login():
             return httpx.Response(401, json={"message": "Unauthorized - login failed"})

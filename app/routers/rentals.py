@@ -10,7 +10,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import Bike, Customer, Rental
+from app.models import Bike, Customer, Rental, RentalTrack
 from app.services.api_shared import (
     broadcast_event,
     cache_get as _cache_get,

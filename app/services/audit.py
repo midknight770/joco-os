@@ -222,8 +222,6 @@ class AuditEngine:
 
     @classmethod
     async def audit_rentals(cls, db: AsyncSession, limit: int = 200) -> Dict:
-        db_max = (await db.execute(select(func.max(Rental.legacy_updated_at)))).scalar()
-        since = (db_max - timedelta(minutes=10)) if db_max else (datetime.utcnow() - timedelta(days=1))
         params = {"size": limit, "sort": "updatedAt,desc", "branchId": 1, "skipCount": "true"}
         r = await request_with_auth_retry("GET", f"{LegacyConfig.BASE}/dashboard/rentals", params=params)
         if r.status_code != 200:

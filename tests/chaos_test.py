@@ -1,9 +1,7 @@
 import asyncio
 import httpx
-import uuid
 import random
 import time
-from typing import List, Dict, Any
 
 BASE_URL = "http://localhost:8000/api/v1"
 
@@ -93,7 +91,7 @@ class ChaosRunner:
             else:
                 self.stats["errors"] += 1
 
-        except Exception as e:
+        except Exception:
             self.stats["errors"] += 1
         finally:
             self.stats["sent"] += 1

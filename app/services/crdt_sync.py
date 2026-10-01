@@ -3,7 +3,7 @@ from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from app.database import AsyncSessionLocal
-from app.models import Bike, Station, RawFieldLog
+from app.models import Bike, RawFieldLog
 
 class OfflineEventPayload(BaseModel):
     event_id: str = Field(description="Unique UUID generated on mobile device")

@@ -4,39 +4,26 @@ load_dotenv()
 
 from fastapi import FastAPI, Depends, HTTPException, status, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, text, desc, func, or_, cast, String
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import selectinload
 from datetime import datetime, timedelta
 from typing import List, Optional
 from pydantic import BaseModel
 import asyncio
-import json
 import httpx
 import logging
-import math
-import re
-import time
 
 from app.observability import RequestLogMiddleware, configure_logging  # noqa: E402
 
 configure_logging()
 
-from app.services.station_payloads import (  # noqa: E402
-    build_bike_index as _build_bike_index,
-    build_station_payload as _build_station_payload,
-)
 from app.services.api_shared import (  # noqa: E402
-    RESPONSE_CACHE as _RESPONSE_CACHE,
-    cache_get as _cache_get,
-    cache_set as _cache_set,
     broadcast_event,
     subscribers,
-    FULL_SYNC_STATE as _full_sync_state,
-    run_full_sync as _run_full_sync,
     serialize_rental as _serialize_rental,
-    serialize_damage as _serialize_damage,
 )
 
 
@@ -58,14 +45,31 @@ app.add_middleware(
 
 app.add_middleware(RequestLogMiddleware)
 
+api_logger = logging.getLogger("joco.api")
+
+
+@app.exception_handler(OperationalError)
+async def _db_error_handler(request: Request, exc: OperationalError):
+    message = str(exc).lower()
+    if "database is locked" in message or "table is locked" in message:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "database_busy", "detail": "The mirror database is busy; retry shortly."},
+        )
+    api_logger.error(f"Database error: {exc}", exc_info=True)
+    return JSONResponse(status_code=500, content={"error": "database_error"})
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    api_logger.exception(f"Unhandled error on {request.method} {request.url.path}")
+    return JSONResponse(status_code=500, content={"error": "internal_error"})
+
 from app.database import get_db, engine, init_db, AsyncSessionLocal
 from app.config import settings
 from app.models import (
-    Station, RawFieldLog, Bike, StationPort, MaintenanceTicket, FleetEvent,
-    Customer, Rental, RentalTrack, VehicleDamage, AuditRun, AuditFinding,
-    TripReport, TripReportRow, BikeInsight, StationForecast, FlagSla
+    Station, RawFieldLog, Bike, MaintenanceTicket, Customer, Rental
 )
-from app.services.audit import AuditEngine
 from app.schemas import (
     SlackEventPayload,
     BikeStatusUpdateRequest,
@@ -78,22 +82,16 @@ from app.services.reconciler import build_station_bff_response, compute_is_avail
 from app.services.legacy_syncer import (
     LegacyFleetSyncer,
     process_legacy_batch,
-    request_with_auth_retry,
-    LegacyConfig,
-    normalize_port_id,
 )
 from app.services.optimizer import ShiftDispatchOptimizer
-from app.services.route_text import format_slack_route, derive_station_label
-from app.services.spatial_engine import SpatialIntelligenceEngine, StationGeofence, SpatialClassification
+from app.services.route_text import format_slack_route
 from app.services.crdt_sync import OfflineCRDTReconciler, BatchOfflineSyncRequest
 from app.services.trip_watch import (
-    CALL_OUTCOMES,
     generate_trip_report,
     get_latest_trip_report,
-    get_trip_report_history,
     prune_trip_reports,
 )
-from app.security import get_current_user, create_access_token, SecurityUser
+from app.security import create_access_token
 from app.routers.parity import router as parity_router, get_fleet_parity_audit
 from app.routers.station_logs import router as station_logs_router
 from app.routers.ops import router as ops_router, metrics_router
@@ -101,7 +99,7 @@ from app.routers.insights import router as insights_router
 from app.routers.admin import router as admin_router
 from app.routers.rentals import router as rentals_router
 from app.routers.vehicles import router as vehicles_router, get_vehicles
-from app.routers.stations import router as stations_router, get_all_stations_bff
+from app.routers.stations import router as stations_router, get_all_stations_bff, get_branches
 from app.routers.fleet import (
     router as fleet_router,
     get_misplaced_bikes,
@@ -783,7 +781,6 @@ async def get_user_detail(
 # ============================================================
 # 7.c2 BIKE TRAIL (Pillar 5, visualised)
 # ============================================================
-from app.services.trail import build_bike_trail  # noqa: E402
 
 
 

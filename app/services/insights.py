@@ -14,10 +14,9 @@ cheap SELECT instead of a full recompute.
 """
 import json
 import logging
-import math
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession

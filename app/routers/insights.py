@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, or_, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db

@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,11 +25,16 @@ router = APIRouter(tags=["Fleet"])
 
 
 @router.get("/api/v1/vehicles", status_code=status.HTTP_200_OK, tags=["BFF"])
-async def get_vehicles(db: AsyncSession = Depends(get_db)):
-    cached = _cache_get("vehicles")
+async def get_vehicles(limit: int = 3000, offset: int = 0, db: AsyncSession = Depends(get_db)):
+    limit = min(max(limit, 1), 5000)
+    offset = max(offset, 0)
+    cache_key = f"vehicles:{limit}:{offset}"
+    cached = _cache_get(cache_key)
     if cached is not None:
         return cached
-    res = await db.execute(select(Bike).order_by(Bike.updated_at.desc()))
+    res = await db.execute(
+        select(Bike).order_by(Bike.updated_at.desc()).limit(limit).offset(offset)
+    )
     bikes = res.scalars().all()
 
     stations_res = await db.execute(select(Station))
