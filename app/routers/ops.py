@@ -281,7 +281,10 @@ async def economics(days: int = 30, db: AsyncSession = Depends(get_db)):
     # Subscription revenue: the pass CATALOG gives the price per pass type in a
     # single legacy call (the rental list/customer feeds omit pricing). Revenue =
     # distinct pass purchases x catalog base price, attributed to the earliest
-    # rental of each purchase. basePrice is pre-tax/pre-discount (an estimate).
+    # rental of each purchase. basePrice is pre-tax/pre-discount, so it is an
+    # ESTIMATE. A bounded background job (sync_rental_pass_prices) refines
+    # purchases to exact, post-tax ``totalPaid``; we use exact where present and
+    # fall back to the catalog estimate otherwise.
     catalog: dict = {}
     try:
         resp = await request_with_auth_retry(
@@ -297,25 +300,38 @@ async def economics(days: int = 30, db: AsyncSession = Depends(get_db)):
         logger.warning(f"pass catalog fetch failed: {e}")
 
     purchase_rows = (await db.execute(
-        select(Rental.purchase_id, Rental.pass_name, Rental.started_at)
+        select(Rental.purchase_id, Rental.pass_name, Rental.started_at, Rental.pass_total_paid)
         .where(Rental.started_at >= since)
         .where(Rental.purchase_id.isnot(None))
     )).all()
     purchases: dict = {}
-    for pid, pname, started_at in purchase_rows:
+    for pid, pname, started_at, paid in purchase_rows:
         if started_at is None:
             continue
         cur = purchases.get(pid)
-        if cur is None or started_at < cur[0]:
-            purchases[pid] = (started_at, pname)
+        if cur is None:
+            purchases[pid] = {"at": started_at, "name": pname, "paid": paid}
+        else:
+            if started_at < cur["at"]:
+                cur["at"] = started_at
+                cur["name"] = pname
+            if paid is not None and cur["paid"] is None:
+                cur["paid"] = paid
     sub_weekly: dict = {}
     priced_purchases = 0
-    for started_at, pname in purchases.values():
-        price = catalog.get(pname)
-        if price is None:
+    exact_purchases = 0
+    for p in purchases.values():
+        paid = p["paid"]
+        if paid is not None:
+            price = float(paid)
+            exact_purchases += 1
+            priced_purchases += 1
+        elif p["name"] in catalog:
+            price = catalog[p["name"]]
+            priced_purchases += 1
+        else:
             continue
-        priced_purchases += 1
-        key = _weekkey(started_at)
+        key = _weekkey(p["at"])
         sub_weekly[key] = sub_weekly.get(key, 0.0) + price
 
     weeks = sorted(set(sub_weekly) | set(over_weekly))
@@ -340,11 +356,12 @@ async def economics(days: int = 30, db: AsyncSession = Depends(get_db)):
         "overage_total": overage_total,
         "total": round(subscription_total + overage_total, 2),
         "purchases_priced": priced_purchases,
+        "purchases_exact": exact_purchases,
         "purchases_total": purchases_total,
         "catalog_passes": len(catalog),
         "weekly": revenue_weekly,
         "best_week": max(revenue_weekly, key=lambda w: w["total"], default=None),
-        "source": "subscription = distinct pass purchases x pass catalog base price (ex-tax); overage = per-rental extra charges",
+        "source": "subscription = distinct pass purchases (exact post-tax totalPaid where backfilled, else pass-catalog base price ex-tax); overage = per-rental extra charges",
     }
 
     return _cache_set(

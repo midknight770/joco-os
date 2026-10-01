@@ -686,8 +686,9 @@ export default function OpsIntel({ onSelectBike }) {
 
               <div style={{ fontSize: '11px', color: 'var(--jo-faint)' }}>
                 <strong style={{ color: 'var(--jo-muted)' }}>Two revenue streams.</strong> Subscription = distinct pass
-                purchases × pass-catalog price ({economics?.revenue?.purchases_priced ?? 0}/{economics?.revenue?.purchases_total ?? 0}
-                priced; base price, ex-tax). Overage = per-rental extra / late charges. Debt is over{' '}
+                purchases ({economics?.revenue?.purchases_priced ?? 0}/{economics?.revenue?.purchases_total ?? 0} priced;{' '}
+                {economics?.revenue?.purchases_exact ?? 0} exact post-tax, rest catalog base price ex-tax — a bounded
+                background job refines the rest). Overage = per-rental extra / late charges. Debt is over{' '}
                 {economics?.debt?.customers_mirror?.toLocaleString?.() ?? '—'} of{' '}
                 {economics?.debt?.customers_legacy?.toLocaleString?.() ?? '—'} customers
                 {economics?.debt?.coverage_pct != null ? ` (${economics.debt.coverage_pct}%)` : ''}. Utilisation = rental

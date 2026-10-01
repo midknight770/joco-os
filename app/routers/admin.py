@@ -105,6 +105,13 @@ async def reconcile_rentals(db: AsyncSession = Depends(get_db)):
     return await LegacyFleetSyncer.reconcile_active_rentals(db)
 
 
+@router.post("/sync-pass-prices")
+async def sync_pass_prices(per_run: int = 200, db: AsyncSession = Depends(get_db)):
+    """Manually run the bounded exact-pricing sweep harder than the background
+    cadence (still bounded to ``per_run`` purchases this call)."""
+    return await LegacyFleetSyncer.sync_rental_pass_prices(db, per_run=per_run)
+
+
 @router.get("/sync/status")
 async def sync_status(db: AsyncSession = Depends(get_db)):
     return {

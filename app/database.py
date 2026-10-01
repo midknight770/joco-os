@@ -87,6 +87,10 @@ def _apply_lightweight_migrations(conn):
     wanted = {
         "rentals": [
             ("overage_total", "FLOAT"),
+            ("pass_base_price", "FLOAT"),
+            ("pass_tax_amount", "FLOAT"),
+            ("pass_total_paid", "FLOAT"),
+            ("pass_price_checked_at", "TIMESTAMP"),
             ("start_station_address", "VARCHAR"),
             ("end_station_address", "VARCHAR"),
         ],

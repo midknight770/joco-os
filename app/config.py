@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     # Auto-reconcile active rentals when the mirror drifts from legacy by more than this.
     RENTAL_RECONCILE_DRIFT_THRESHOLD: int = 25
 
+    # Background refinement of exact (post-tax) pass-purchase pricing. The catalog
+    # estimate is the primary subscription figure; this sweep upgrades it to exact
+    # money over time. Bounded per cycle so it never competes with live sync.
+    PASS_PRICE_SYNC_PER_CYCLE: int = 10
+
     # Field-team Slack route posting (optional; copy-to-clipboard works without it)
     SLACK_BOT_TOKEN: Optional[str] = None
     SLACK_ROUTES_CHANNEL: Optional[str] = None

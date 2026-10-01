@@ -7,7 +7,7 @@ import os
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, delete, text, or_
+from sqlalchemy import func, delete, text, or_, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.future import select
 from app.models import (
@@ -210,6 +210,10 @@ class LegacyFleetSyncer:
             db,
             per_run=max(1, int(getattr(settings, "VEHICLE_DETAIL_SYNC_PER_CYCLE", 8))),
         )
+        try:
+            await cls.sync_rental_pass_prices(db)
+        except Exception as e:
+            logger.warning(f"Pass price refinement skipped: {e}")
 
     @classmethod
     async def full_sync(cls, db: AsyncSession, broadcast_callback=None):
@@ -1635,6 +1639,77 @@ class LegacyFleetSyncer:
             return None
         data = resp.json()
         return data.get("data") if isinstance(data, dict) and "data" in data else data
+
+    @classmethod
+    async def fetch_rental_detail_payload(cls, rental_id: int) -> Optional[dict]:
+        """GET /dashboard/rentals/{id} (read-only). Only the rental detail
+        payload carries ``customerPass.purchase`` pricing."""
+        resp = await request_with_auth_retry("GET", f"{LegacyConfig.BASE}/dashboard/rentals/{rental_id}")
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        return data.get("data") if isinstance(data, dict) and "data" in data else data
+
+    @classmethod
+    async def sync_rental_pass_prices(
+        cls, db: AsyncSession, per_run: int = None, lookback_days: int = 45
+    ) -> Dict:
+        """Bounded background refinement of exact pass-purchase pricing.
+
+        The rental list and customer feeds omit pricing — only
+        ``/dashboard/rentals/{id}`` carries ``customerPass.purchase``. One pass
+        purchase covers many rentals, so this fetches ONE detail per distinct
+        ``purchase_id`` and applies the exact post-tax money to every rental of
+        that purchase.
+
+        The pass-catalog estimate remains the primary subscription figure; this
+        job upgrades a few purchases per cycle to exact money (``per_run``), so
+        it never competes with live sync. ``pass_price_checked_at`` records that
+        a purchase was examined even when it carries no pricing, so unpriceable
+        purchases cannot block the head of the queue. Read-only against legacy."""
+        per_run = int(per_run or getattr(settings, "PASS_PRICE_SYNC_PER_CYCLE", 10))
+        cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+
+        pending = (await db.execute(
+            select(Rental.purchase_id, func.min(Rental.id))
+            .where(Rental.started_at >= cutoff)
+            .where(Rental.purchase_id.isnot(None))
+            .where(Rental.pass_price_checked_at.is_(None))
+            .group_by(Rental.purchase_id)
+            .limit(per_run)
+        )).all()
+        if not pending:
+            return {"updated_purchases": 0, "scanned": 0}
+
+        samples = [(pid, sample_rid) for pid, sample_rid in pending]
+
+        async def _fetch(item):
+            pid, sample_rid = item
+            return pid, await cls.fetch_rental_detail_payload(sample_rid)
+
+        fetched = await cls._gather_bounded(samples, _fetch, limit=3)
+
+        now = datetime.utcnow()
+        updated = 0
+        async with DB_WRITE_LOCK:
+            for pid, detail in fetched:
+                purchase = ((detail or {}).get("customerPass") or {}).get("purchase") or {}
+                paid = cls._coerce_float(purchase.get("totalPaid"))
+                values = {
+                    "pass_price_checked_at": now,
+                    "pass_base_price": cls._coerce_float(purchase.get("basePrice")),
+                    "pass_tax_amount": cls._coerce_float(purchase.get("taxAmount")),
+                    "pass_total_paid": paid,
+                }
+                await db.execute(
+                    update(Rental).where(Rental.purchase_id == pid).values(**values)
+                )
+                if paid is not None:
+                    updated += 1
+            await db.commit()
+        if updated:
+            logger.info(f"💳 Pass prices: {updated} purchases refined to exact (per_run={per_run})")
+        return {"updated_purchases": updated, "scanned": len(samples)}
 
     @classmethod
     async def fetch_vehicle_detail_and_apply(cls, db: AsyncSession, bike_id: int) -> Optional[dict]:
