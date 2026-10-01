@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in JOCO OS is broken or behaving unexpectedly.
+title: "[bug] "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug. Please fill this out as
+        completely as you can — it makes the fix much faster.
+
+        ⚠️ **Never paste secrets, legacy credentials, or customer PII.** Redact
+        anything sensitive (names, emails, tokens) before submitting.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of JOCO OS does this affect?
+      options:
+        - Live map / telemetry
+        - Stations / docks
+        - Rentals
+        - Ops Intel / analytics
+        - Legacy sync
+        - Frontend UI
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+      placeholder: When I open the Stations view, the rentable count shows 5 but legacy shows 11.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: How can we reproduce it?
+      placeholder: |
+        1. Start the backend and cockpit
+        2. Go to 'Stations'
+        3. Open station '…'
+        4. See error
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Output of `git rev-parse --short HEAD`, if known.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Paste logs or attach screenshots (redact PII).
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I have redacted all secrets and customer PII.
+          required: true

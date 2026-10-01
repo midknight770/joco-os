@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 This repo's canonical agent guide is [`AGENTS.md`](AGENTS.md) — read it first,
-then [`HANDOFF.md`](HANDOFF.md) for current state.
+then [`docs/internal/HANDOFF.md`](docs/internal/HANDOFF.md) for current state.
 
 ## Non-negotiables (repeat)
 

@@ -1,0 +1,25 @@
+JOCO OS — Proprietary License
+Copyright (c) 2026 JOCO. All rights reserved.
+
+This software and its source code are proprietary and confidential.
+
+No part of this repository may be copied, reproduced, modified, distributed,
+sublicensed, or used to create derivative works, in whole or in part, without
+the prior written permission of the copyright holder.
+
+ACCESS TO THIS REPOSITORY DOES NOT GRANT ANY LICENSE, EXPRESS OR IMPLIED, TO
+ANY INTELLECTUAL PROPERTY RIGHTS.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+Third-party notices
+-------------------
+- The legacy Jocofleet cloud API is accessed strictly read-only and is not
+  covered by this license.
+- Frontend dependencies (React, Vite, MapLibre GL, Lucide, etc.) remain under
+  their respective open-source licenses; see `frontend/package.json` and the
+  installed `node_modules` for details.
+- Backend dependencies remain under their respective licenses; see
+  `requirements.txt`.

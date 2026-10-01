@@ -24,16 +24,18 @@ Prioritized so an agent can pick up work. Update as items land.
   staleness SLO ("≤N s behind legacy"). Today coverage is rolling (~1 day).
 - [ ] **Live undocked position.** Reduce the STALE gap by refreshing positions
   for active/undocked bikes on a short cadence.
-- [ ] **Break up `app/main.py`** (875+ lines) into routers by domain.
-- [ ] **Frontend componentization.** `App.jsx` is large; extract KPI strip, tabs,
-  and move inline styles to a system (Tailwind is installed but unused).
+- [x] **Break up `app/main.py`** into routers by domain (`app/routers/`).
+- [ ] **Frontend componentization.** `App.jsx` is still large; extract the KPI
+  strip and tabs, and move inline styles to a system (Tailwind is installed but
+  unused). Drawers, the command palette, and the virtualized rental list are
+  already extracted.
 
 ## P3 — Operations & quality
 
-- [ ] **Structured logging + metrics** (sync lag, call counts, drift rate).
-- [ ] **CI/CD:** ruff + black + mypy + frontend lint/build on PR.
-- [ ] **Centralize enums/config** for service states, dock statuses, thresholds,
-  vehicle capacities (currently magic strings/numbers).
+- [x] **Structured logging + metrics** (sync lag, call counts, drift rate).
+- [x] **CI/CD:** ruff + black + mypy + frontend lint/build on PR (GitHub Actions).
+- [x] **Centralize enums/config** for service states, dock statuses, thresholds,
+  vehicle capacities (`app/constants.py`).
 - [ ] **Backup/DR** for the database.
 
 ## Housekeeping
@@ -42,7 +44,8 @@ Prioritized so an agent can pick up work. Update as items land.
   `scripts/joco.py` as the canonical CLI (`sync`, `vacuum`, `audit`, `selfcheck`,
   `init-db`). The superseded sync reimplementations now live in `scripts/archive/`.
 - [ ] Remove unused `LLM_*` config and any other dead settings.
-- [ ] `docker-compose.yml` (PostGIS) is unused — wire it or delete it.
+- [x] `docker-compose.yml` (PostGIS) was unused — removed; the app is local-first
+  on SQLite. Postgres migration tracked under P1.
 - [ ] One-time `VACUUM` already done; ensure `auto_vacuum=INCREMENTAL` persists.
 
 ## Done (recent)

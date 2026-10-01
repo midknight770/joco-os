@@ -1,7 +1,7 @@
 # AGENTS.md — JOCO OS agent guide
 
 > Canonical instructions for any coding agent working in this repo.
-> **Read this first, then `HANDOFF.md` for current session state.**
+> **Read this first, then `docs/internal/HANDOFF.md` for current session state.**
 > Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) ·
 > [`docs/CODEBASE.md`](docs/CODEBASE.md) · [`docs/API.md`](docs/API.md) ·
 > [`docs/OPERATIONS.md`](docs/OPERATIONS.md) · [`DECISIONS.md`](DECISIONS.md) ·

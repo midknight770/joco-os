@@ -1,0 +1,14 @@
+changelog:
+  categories:
+    - title: Features
+      labels: ["enhancement", "feature"]
+    - title: Bug fixes
+      labels: ["bug", "fix"]
+    - title: Performance & reliability
+      labels: ["performance", "reliability"]
+    - title: Documentation
+      labels: ["documentation", "docs"]
+    - title: Tooling & CI
+      labels: ["tooling", "ci", "dependencies"]
+    - title: Other changes
+      labels: ["*"]

@@ -43,7 +43,7 @@ cd frontend && npm install
 | Sync cadence / env vars | `docs/OPERATIONS.md`, `.env.example` |
 | An endpoint | `docs/API.md` |
 | File layout | `docs/CODEBASE.md` |
-| Session/state | `HANDOFF.md` |
+| Session/state | `docs/internal/HANDOFF.md` |
 
 ## Commit style
 

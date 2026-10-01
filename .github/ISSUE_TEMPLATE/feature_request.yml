@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest an idea or improvement for JOCO OS.
+title: "[feat] "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping shape JOCO OS. Remember: the legacy Jocofleet cloud is
+        **read-only** — features must never write back to it.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of JOCO OS does this touch?
+      options:
+        - Live map / telemetry
+        - Stations / docks
+        - Rentals
+        - Ops Intel / analytics
+        - Legacy sync
+        - Frontend UI
+        - Developer tooling
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What problem does this solve? Who is it for?
+      placeholder: Supervisors can't see X, so they have to ...
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What would you like to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: This does not require writing to the legacy cloud.
+          required: true
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
