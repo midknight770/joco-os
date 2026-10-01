@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Flag } from 'lucide-react';
 import { parseUtc, darkTile, gmapsLink, formatWhen } from '../utils/geo.js';
 
 import ExpandRowTable from './ExpandRowTable.jsx';
@@ -118,7 +119,7 @@ export default function FlagQueueDrawer({ isOpen, onClose, queue, onSelectBike }
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '15px' }}>🚩</span>
+              <span style={{ display: 'inline-flex', color: 'var(--jo-subtle)' }}><Flag size={15} strokeWidth={1.75} /></span>
               <h2 className="jo-heading" style={{ fontSize: '15px', margin: 0 }}>Flag queue — support retrieval</h2>
             </div>
             <p style={{ fontSize: '11px', color: 'var(--jo-subtle)', margin: '4px 0 0 0' }}>

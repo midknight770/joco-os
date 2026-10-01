@@ -84,7 +84,7 @@ function rentalStatusLabel(status) {
 function FetchFailed({ onRetry }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", padding: "40px 20px", textAlign: "center" }}>
-      <span style={{ fontSize: "18px" }}>⚠️</span>
+      <span style={{ display: "inline-flex", color: "var(--jo-subtle)" }}><TriangleAlert size={17} strokeWidth={1.75} /></span>
       <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--jo-warning)" }}>Fetch failed</span>
       <span style={{ fontSize: "11px", color: "var(--jo-subtle)", maxWidth: "320px" }}>
         Backend unreachable — the data may exist, we just couldn't load it.

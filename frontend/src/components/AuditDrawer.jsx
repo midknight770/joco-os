@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import { parseUtc, formatWhen } from '../utils/geo.js';
 
 const API_BASE = '/api/v1';
@@ -49,7 +50,7 @@ export default function AuditDrawer({ isOpen, onClose, summary, onSelectBike }) 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '18px' }}>🧪</span>
+                <span style={{ display: 'inline-flex', color: 'var(--jo-subtle)' }}><ShieldCheck size={17} strokeWidth={1.75} /></span>
                 <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   Drift Audit — JOCO OS vs Legacy
                 </h2>

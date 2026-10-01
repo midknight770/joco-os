@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { Satellite, TriangleAlert } from "lucide-react";
 import { parseUtc } from "../utils/geo.js";
 
 const API_BASE = "/api/v1";
@@ -489,7 +490,7 @@ const BikeTrail = forwardRef(function BikeTrail({ bike, battery }, ref) {
               fontSize: "11px",
             }}
           >
-            <span style={{ fontSize: "16px" }}>⚠️</span>
+            <span style={{ display: "inline-flex", color: "var(--jo-warning)" }}><TriangleAlert size={16} strokeWidth={1.75} /></span>
             <span style={{ display: "flex", flexDirection: "column", gap: "1px", minWidth: 0 }}>
               <span style={{ fontWeight: 700, color: "var(--jo-warning)" }}>Fetch failed</span>
               <span style={{ fontSize: "10px", color: "var(--jo-muted)" }}>
@@ -524,7 +525,7 @@ const BikeTrail = forwardRef(function BikeTrail({ bike, battery }, ref) {
               fontSize: "11px",
             }}
           >
-            <span style={{ fontSize: "16px" }}>🛰️</span>
+            <span style={{ display: "inline-flex", color: "var(--jo-subtle)" }}><Satellite size={16} strokeWidth={1.75} /></span>
             <span style={{ display: "flex", flexDirection: "column", gap: "1px", minWidth: 0 }}>
               <span>No GPS trail in the last {windowLabel(hours)}.</span>
               {data?.last_position?.at ? (

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Bike, Clipboard, Footprints, MapPin } from 'lucide-react';
+import { BatteryCharging, Bike, Check, Clipboard, Copy, Footprints, MapPin } from 'lucide-react';
 
 import EntityCard from './EntityCard.jsx';
 import {
@@ -91,10 +91,10 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
     return (
       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
         <button onClick={() => copy(v.id, address)} style={btn('#343331', 'rgba(206, 205, 195,0.1)', '#FFFFFF')}>
-          {copiedId === v.id ? '✔ Copied' : '📋 Copy'}
+          {copiedId === v.id ? (<><Check size={12} strokeWidth={1.75} /> Copied</>) : (<><Copy size={12} strokeWidth={1.75} /> Copy</>)}
         </button>
         <a href={gmapsLink(lat, lng, address) || '#'} target="_blank" rel="noopener noreferrer" style={linkBtn('rgba(237, 180, 73,0.1)', 'rgba(237, 180, 73,0.3)', '#edb449')}>
-          📍 Maps
+          <MapPin size={12} strokeWidth={1.75} /> Maps
         </a>
         {sv && (
           <a href={sv} target="_blank" rel="noopener noreferrer" style={linkBtn('rgba(58, 169, 159,0.1)', 'rgba(58, 169, 159,0.3)', '#3aa99f')}>
@@ -192,7 +192,7 @@ export default function LowBatteryDrawer({ isOpen, onClose, bikes = [], events =
           <div className="jo-glass-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', position: 'sticky', top: 0, zIndex: 3, margin: '-24px -24px 0', padding: '20px 24px 14px' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '18px' }}>🔋</span>
+                <span style={{ display: 'inline-flex', color: 'var(--jo-subtle)' }}><BatteryCharging size={17} strokeWidth={1.75} /></span>
                 <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   Low Battery — overview
                 </h2>

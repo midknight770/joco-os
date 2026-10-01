@@ -1,4 +1,5 @@
 import React from 'react';
+import { Check, TriangleAlert } from 'lucide-react';
 
 export default function DiscrepancyDrawer({
   isOpen,
@@ -31,7 +32,7 @@ export default function DiscrepancyDrawer({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(206, 205, 195,0.1)', paddingBottom: '14px' }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '18px' }}>⚠️</span>
+                <span style={{ display: 'inline-flex', color: 'var(--jo-subtle)' }}><TriangleAlert size={17} strokeWidth={1.75} /></span>
                 <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   Discrepancy & Triage Center
                 </h2>
@@ -124,7 +125,7 @@ export default function DiscrepancyDrawer({
                           cursor: 'pointer'
                         }}
                       >
-                        ✔ Confirm Functional
+                        <Check size={12} strokeWidth={1.75} /> Confirm Functional
                       </button>
                     </div>
                   </div>

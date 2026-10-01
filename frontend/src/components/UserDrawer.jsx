@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
+import { Check, Copy, RefreshCw } from 'lucide-react';
 import { formatWhen } from '../utils/geo.js';
 
 const API_BASE = '/api/v1';
@@ -129,7 +130,7 @@ export default function UserDrawer({ user, onClose, onSelectBike }) {
                 cursor: loading ? 'wait' : 'pointer',
               }}
             >
-              {loading ? '⏳ Refreshing…' : '🔄 Refresh from legacy'}
+              {loading ? (<><RefreshCw size={12} strokeWidth={1.75} className="jo-spin" /> Refreshing…</>) : (<><RefreshCw size={12} strokeWidth={1.75} /> Refresh from legacy</>)}
             </button>
             <button
               onClick={copyContact}
@@ -139,7 +140,7 @@ export default function UserDrawer({ user, onClose, onSelectBike }) {
                 color: '#FFFFFF', fontSize: '11px', fontWeight: 800, cursor: 'pointer',
               }}
             >
-              {copied ? '✔ Copied' : '📋 Copy contact'}
+              {copied ? (<><Check size={12} strokeWidth={1.75} /> Copied</>) : (<><Copy size={12} strokeWidth={1.75} /> Copy contact</>)}
             </button>
           </div>
 

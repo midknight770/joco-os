@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { TriangleAlert } from 'lucide-react';
 
 import {
   parseUtc, darkTile, gmapsLink, googleStreetView,
@@ -124,7 +125,7 @@ export default function CollectsDrawer({ isOpen, onClose, collects = [], events 
           }}>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '18px' }}>🛑</span>
+                <span style={{ display: 'inline-flex', color: 'var(--jo-subtle)' }}><TriangleAlert size={17} strokeWidth={1.75} /></span>
                 <h2 style={{ fontSize: '16px', fontWeight: 700, color: '#FFFFFF', margin: 0, fontFamily: 'var(--jo-font-mono)' }}>
                   Retrieve &amp; verify — Collect / Lost / Inspect
                 </h2>

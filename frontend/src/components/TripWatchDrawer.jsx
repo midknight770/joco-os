@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Check, ClipboardList, RefreshCw } from 'lucide-react';
 import { formatWhen, darkTile, gmapsLink } from '../utils/geo.js';
 
 import ExpandRowTable from './ExpandRowTable.jsx';
@@ -160,7 +161,7 @@ export default function TripWatchDrawer({ isOpen, onClose, tripWatch, onRegenera
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '15px' }}>📋</span>
+              <span style={{ display: 'inline-flex', color: 'var(--jo-subtle)' }}><ClipboardList size={15} strokeWidth={1.75} /></span>
               <h2 className="jo-heading" style={{ fontSize: '15px', margin: 0 }}>Trip Watch — 6 hour report</h2>
             </div>
             <p style={{ fontSize: '11px', color: 'var(--jo-subtle)', margin: '4px 0 0 0' }}>
@@ -180,10 +181,10 @@ export default function TripWatchDrawer({ isOpen, onClose, tripWatch, onRegenera
 
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           <button className="jo-btn jo-btn-primary" onClick={regenerate} disabled={busy} style={{ fontSize: '11px' }}>
-            {busy ? '⏳ Generating…' : 'Regenerate now'}
+            {busy ? (<><RefreshCw size={12} strokeWidth={1.75} className="jo-spin" /> Generating…</>) : 'Regenerate now'}
           </button>
           <button className="jo-btn jo-btn-ghost" onClick={copy} style={{ fontSize: '11px' }}>
-            {copied ? '✔ Copied report' : 'Copy as WhatsApp'}
+            {copied ? (<><Check size={12} strokeWidth={1.75} /> Copied report</>) : 'Copy as WhatsApp'}
           </button>
         </div>
 

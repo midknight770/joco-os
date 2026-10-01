@@ -22,6 +22,7 @@ import {
   Activity,
   Bike,
   Brain,
+  Check,
   ChevronLeft,
   ChevronRight,
   Map as MapIcon,
@@ -32,6 +33,7 @@ import {
   Rocket,
   TriangleAlert,
   Users as UsersIcon,
+  X,
   Zap,
 } from "lucide-react";
 import { formatWhen } from "./utils/geo.js";
@@ -1747,6 +1749,9 @@ export default function App() {
             <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
               <h2
                 style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
                   fontSize: "16px",
                   fontWeight: 600,
                   margin: 0,
@@ -1754,7 +1759,8 @@ export default function App() {
                   fontFamily: "var(--jo-font-mono)",
                 }}
               >
-                🔄 Active Rentals ({(legacyCounts?.active_rentals?.value ?? rentalsFeed?.active_count ?? 0).toLocaleString()} live)
+                <RefreshCw size={15} strokeWidth={1.75} style={{ color: "var(--jo-subtle)" }} />
+                Active Rentals ({(legacyCounts?.active_rentals?.value ?? rentalsFeed?.active_count ?? 0).toLocaleString()} live)
               </h2>
               <button
                 className="jo-action"
@@ -2032,8 +2038,9 @@ export default function App() {
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-              <h2 style={{ fontSize: "16px", fontWeight: 600, margin: 0, color: "var(--jo-fg-strong)", fontFamily: "var(--jo-font-mono)" }}>
-                👥 Users
+              <h2 style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "16px", fontWeight: 600, margin: 0, color: "var(--jo-fg-strong)", fontFamily: "var(--jo-font-mono)" }}>
+                <UsersIcon size={15} strokeWidth={1.75} style={{ color: "var(--jo-subtle)" }} />
+                Users
               </h2>
               <span style={{ fontSize: "11px", color: "#9b9587" }}>
                 {usersFeed
@@ -2693,8 +2700,8 @@ export default function App() {
                             >
                               Bike {p.bike_name} ({bikeBatt}%) •{" "}
                               {isRent
-                                ? "✔ Rentable"
-                                : `✖ ${unrentableReason || "Unrentable"}`}
+                                ? <><Check size={11} strokeWidth={2} /> Rentable</>
+                                : <><X size={11} strokeWidth={2} /> {unrentableReason || "Unrentable"}</>}
                             </span>
                           )}
                           {isOcc && !p.bike_name && (

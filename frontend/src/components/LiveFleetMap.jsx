@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { MapPin, RefreshCw } from 'lucide-react';
 import { formatWhen } from '../utils/geo.js';
 
 const BASEMAP_STYLES = [
@@ -535,7 +536,7 @@ export default function LiveFleetMap({
               cursor: refreshing ? 'wait' : 'pointer', opacity: refreshing ? 0.6 : 1,
             }}
           >
-            {refreshing ? '⏳ …' : '📍 Refresh'}
+            {refreshing ? (<><RefreshCw size={12} strokeWidth={1.75} className="jo-spin" /> …</>) : (<><MapPin size={12} strokeWidth={1.75} /> Refresh</>)}
           </button>
           <button
             onClick={() => setFiltersOpen((o) => !o)}

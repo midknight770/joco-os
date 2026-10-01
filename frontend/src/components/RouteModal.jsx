@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Rocket } from 'lucide-react';
+import { Check, Copy, RefreshCw, Rocket } from 'lucide-react';
 
 const API_BASE = '/api/v1';
 
@@ -80,7 +80,7 @@ export default function RouteModal({
         body: JSON.stringify({ text: routeText, associate_name: dispatchParams.associate_name }),
       });
       const d = await r.json().catch(() => ({}));
-      setPostMsg(r.ok ? { ok: true, text: '✔ Posted to the field channel' } : { ok: false, text: d.detail || 'Could not post' });
+      setPostMsg(r.ok ? { ok: true, text: 'Posted to the field channel' } : { ok: false, text: d.detail || 'Could not post' });
     } catch {
       setPostMsg({ ok: false, text: 'Network error posting to Slack' });
     } finally {
@@ -236,9 +236,9 @@ export default function RouteModal({
               }}
             />
             <div style={{ display: 'flex', gap: '8px' }}>
-              <button onClick={copy} className="jo-btn jo-btn-primary" style={{ flex: 1 }}>{copied ? '✔ Copied' : '📋 Copy for Slack'}</button>
+              <button onClick={copy} className="jo-btn jo-btn-primary" style={{ flex: 1 }}>{copied ? (<><Check size={12} strokeWidth={1.75} /> Copied</>) : (<><Copy size={12} strokeWidth={1.75} /> Copy for Slack</>)}</button>
               <button onClick={postToSlack} disabled={posting} className="jo-btn jo-btn-ghost" style={{ flex: 1 }}>
-                {posting ? '⏳ Sending…' : '# Send to channel'}
+                {posting ? (<><RefreshCw size={12} strokeWidth={1.75} className="jo-spin" /> Sending…</>) : '# Send to channel'}
               </button>
             </div>
             {postMsg && (
