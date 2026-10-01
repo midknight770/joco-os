@@ -10,6 +10,7 @@ import UnconfirmedRentableDrawer from "./components/UnconfirmedRentableDrawer.js
 import CollectsDrawer from "./components/CollectsDrawer.jsx";
 import LowBatteryDrawer from "./components/LowBatteryDrawer.jsx";
 import LiveRentalsDrawer from "./components/LiveRentalsDrawer.jsx";
+import VirtualList from "./components/VirtualList.jsx";
 import AuditDrawer from "./components/AuditDrawer.jsx";
 import FlagQueueDrawer from "./components/FlagQueueDrawer.jsx";
 import TripWatchDrawer from "./components/TripWatchDrawer.jsx";
@@ -1738,7 +1739,8 @@ export default function App() {
           <div
             style={{
               flex: 1,
-              overflowY: "auto",
+              minHeight: 0,
+              overflow: "hidden",
               display: "flex",
               flexDirection: "column",
               gap: "8px",
@@ -1823,44 +1825,49 @@ export default function App() {
                 No rentals in this view.
               </div>
             ) : (
-              visibleRentalItems.map((r) => {
-                const isActive = r.status === "ACTIVE";
-                return (
-                  <div
-                    key={r.id}
-                    className="jo-rental-row"
-                    data-active={isActive}
-                    style={{ gridTemplateColumns: "80px 84px 1.1fr 1.6fr 1fr 0.7fr 64px" }}
-                  >
-                    <span className="jo-rental-meta" style={{ fontSize: "11px" }}>#{r.id}</span>
-                    <span className="jo-rental-status" data-active={isActive}>
-                      <span className="jo-dot" data-active={isActive} />
-                      <span style={{ color: rentalStatusMeta(r.status).color }}>{rentalStatusMeta(r.status).label}</span>
-                    </span>
-                    <span
-                      className="jo-rental-vehicle"
-                      onClick={() => {
-                        const v = vehicles.find((x) => x.id === r.bike_id);
-                        if (v) setSelectedVehicle(v);
-                      }}
-                      title={r.bike_name ? "Open telemetry" : undefined}
-                      style={{ cursor: r.bike_name ? "pointer" : "default" }}
+              <VirtualList
+                items={visibleRentalItems}
+                itemKey={(r) => r.id}
+                estimateSize={58}
+                style={{ flex: 1 }}
+                renderRow={(r) => {
+                  const isActive = r.status === "ACTIVE";
+                  return (
+                    <div
+                      className="jo-rental-row"
+                      data-active={isActive}
+                      style={{ gridTemplateColumns: "80px 84px 1.1fr 1.6fr 1fr 0.7fr 64px" }}
                     >
-                      {r.bike_name || "—"} <span className="jo-rental-meta">#{r.bike_id}</span>
-                    </span>
-                    <span className="jo-rental-customer">
-                      <span className="jo-rental-line">
-                        <span className="jo-rental-name">{r.customer_name || "—"}</span>
-                        <span className="jo-rental-meta">#{r.customer_id}</span>
+                      <span className="jo-rental-meta" style={{ fontSize: "11px" }}>#{r.id}</span>
+                      <span className="jo-rental-status" data-active={isActive}>
+                        <span className="jo-dot" data-active={isActive} />
+                        <span style={{ color: rentalStatusMeta(r.status).color }}>{rentalStatusMeta(r.status).label}</span>
                       </span>
-                      {r.customer_email && <span className="jo-rental-email">{r.customer_email}</span>}
-                    </span>
-                    <span className="jo-rental-time">{formatWhen(r.started_at)}</span>
-                    <span className="jo-rental-time">{r.ended_at ? formatWhen(r.ended_at) : "—"}</span>
-                    <span className="jo-rental-duration" data-active={isActive}>{fmtDur(r.duration_minutes_live)}</span>
-                  </div>
-                );
-              })
+                      <span
+                        className="jo-rental-vehicle"
+                        onClick={() => {
+                          const v = vehicles.find((x) => x.id === r.bike_id);
+                          if (v) setSelectedVehicle(v);
+                        }}
+                        title={r.bike_name ? "Open telemetry" : undefined}
+                        style={{ cursor: r.bike_name ? "pointer" : "default" }}
+                      >
+                        {r.bike_name || "—"} <span className="jo-rental-meta">#{r.bike_id}</span>
+                      </span>
+                      <span className="jo-rental-customer">
+                        <span className="jo-rental-line">
+                          <span className="jo-rental-name">{r.customer_name || "—"}</span>
+                          <span className="jo-rental-meta">#{r.customer_id}</span>
+                        </span>
+                        {r.customer_email && <span className="jo-rental-email">{r.customer_email}</span>}
+                      </span>
+                      <span className="jo-rental-time">{formatWhen(r.started_at)}</span>
+                      <span className="jo-rental-time">{r.ended_at ? formatWhen(r.ended_at) : "—"}</span>
+                      <span className="jo-rental-duration" data-active={isActive}>{fmtDur(r.duration_minutes_live)}</span>
+                    </div>
+                  );
+                }}
+              />
             )}
           </div>
         )}

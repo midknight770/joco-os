@@ -26,7 +26,7 @@ export default function LiveRentalsDrawer({ isOpen, onClose, onSelectBike, onOpe
     setLoading(true);
     try {
       const [feedRes, countRes] = await Promise.all([
-        fetch(`${API_BASE}/rentals/feed?status=ACTIVE&limit=200`),
+        fetch(`${API_BASE}/rentals/feed?status=ACTIVE&limit=1000`),
         fetch(`${API_BASE}/legacy/counts${refresh ? '?refresh=true' : ''}`),
       ]);
       if (feedRes.ok) setFeed(await feedRes.json());
