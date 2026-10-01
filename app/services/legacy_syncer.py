@@ -1033,6 +1033,7 @@ class LegacyFleetSyncer:
         with a grace window so brand-new trips aren't raced."""
         url = f"{LegacyConfig.BASE}/dashboard/rentals"
         active_ids = set()
+        active_rows = []
         cursor = None
         pages = 0
         while pages < 80:
@@ -1054,6 +1055,7 @@ class LegacyFleetSyncer:
             for row in data:
                 if row.get("id") is not None:
                     active_ids.add(int(row["id"]))
+                    active_rows.append(row)
             if not body.get("hasMore"):
                 break
             cursor = body.get("nextCursor")
@@ -1064,6 +1066,18 @@ class LegacyFleetSyncer:
         local_active = (
             await db.execute(select(Rental).where(Rental.status == "ACTIVE"))
         ).scalars().all()
+        local_ids = {r.id for r in local_active}
+
+        # ADD the trips legacy reports active but the mirror never captured (the
+        # delta sync only sees recent updatedAt windows, so long-running trips can
+        # be invisible to it). Without this the live list is permanently short.
+        missing = [row for row in active_rows if int(row["id"]) not in local_ids]
+        added = 0
+        if missing:
+            async with DB_WRITE_LOCK:
+                added = await cls._upsert_rentals_page(db, missing)
+                await db.commit()
+
         cutoff = datetime.utcnow() - timedelta(minutes=grace_minutes)
         now = datetime.utcnow()
         closed = 0
@@ -1094,12 +1108,13 @@ class LegacyFleetSyncer:
             await db.commit()
         logger.info(
             f"🧮 Rental reconcile: legacy active {len(active_ids)}, "
-            f"local active {len(local_active)}, closed {closed}, "
+            f"local active {len(local_active)}, added {added}, closed {closed}, "
             f"bikes flagged out-of-sync {len(drifted_bike_ids)}"
         )
         return {
             "legacy_active": len(active_ids),
-            "local_active": len(local_active),
+            "local_active": len(local_active) + added,
+            "added": added,
             "closed": closed,
             "bikes_flagged": len(drifted_bike_ids),
         }

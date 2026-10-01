@@ -144,7 +144,7 @@ async def get_rentals_feed(
     COMPLETED, RESERVED, RESERVATION_EXPIRED, RESERVATION_CANCELLED, FAILED,
     CANCELLED). The response always carries a `status_counts` breakdown so the
     cockpit can show every state."""
-    limit = min(max(limit, 1), 200)
+    limit = min(max(limit, 1), 2000)
     status = status.upper() if status and status.upper() != "ALL" else None
     cache_key = f"rentals-feed:{limit}:{status or 'all'}"
     cached = _cache_get(cache_key)
