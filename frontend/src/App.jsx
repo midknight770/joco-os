@@ -1544,6 +1544,15 @@ export default function App() {
                             >
                               #{v.id}
                             </span>
+                            {v.sync_state === "OUT_OF_SYNC" && (
+                              <span
+                                className="jo-badge"
+                                title={v.sync_state_reason || "Local record differs from legacy"}
+                                style={{ marginLeft: "8px", color: "var(--jo-warning)", background: "rgba(218,112,44,0.14)" }}
+                              >
+                                Out of sync
+                              </span>
+                            )}
                           </td>
 
                           <td style={{ padding: "12px 16px" }}>

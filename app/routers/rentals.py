@@ -10,6 +10,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.config import settings
 from app.models import Bike, Customer, Rental, RentalTrack
 from app.services.api_shared import (
     broadcast_event,
@@ -88,9 +89,36 @@ async def get_legacy_counts(refresh: bool = False, db: AsyncSession = Depends(ge
             "source": "legacy" if legacy is not None else "mirror",
         }
 
+    threshold = max(1, int(getattr(settings, "RENTAL_RECONCILE_DRIFT_THRESHOLD", 25)))
+    auto_reconciled = False
+    active_pair = _pair(legacy_active, mirror_active)
+
+    # Auto-reconcile: if the mirror has drifted past the threshold, fix it now
+    # (close stale ACTIVE rentals + flag the affected bikes out-of-sync) instead
+    # of only reporting the drift.
+    if (
+        refresh
+        and active_pair["drift"] is not None
+        and abs(active_pair["drift"]) >= threshold
+    ):
+        try:
+            result = await LegacyFleetSyncer.reconcile_active_rentals(db)
+            auto_reconciled = True
+            mirror_active = int((
+                await db.execute(
+                    select(func.count()).select_from(Rental).where(Rental.status == "ACTIVE")
+                )
+            ).scalar() or 0)
+            active_pair = _pair(legacy_active, mirror_active)
+            active_pair["reconciled"] = result
+        except Exception as e:
+            logger.warning(f"auto-reconcile failed: {e}")
+
     return _cache_set(cache_key, {
         "vehicles": _pair(legacy_bikes, mirror_bikes),
-        "active_rentals": _pair(legacy_active, mirror_active),
+        "active_rentals": active_pair,
+        "auto_reconcile_threshold": threshold,
+        "auto_reconciled": auto_reconciled,
         "generated_at": datetime.utcnow().isoformat(),
     })
 

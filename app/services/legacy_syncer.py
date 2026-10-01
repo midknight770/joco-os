@@ -1061,25 +1061,43 @@ class LegacyFleetSyncer:
             await db.execute(select(Rental).where(Rental.status == "ACTIVE"))
         ).scalars().all()
         cutoff = datetime.utcnow() - timedelta(minutes=grace_minutes)
+        now = datetime.utcnow()
         closed = 0
+        drifted_bike_ids = set()
         for rental in local_active:
             if rental.id in active_ids:
                 continue
             if rental.started_at is not None and rental.started_at > cutoff:
                 continue
             rental.status = "COMPLETED"
-            rental.synced_at = datetime.utcnow()
+            rental.synced_at = now
             closed += 1
+            if rental.bike_id:
+                drifted_bike_ids.add(rental.bike_id)
+
+        # Label the affected bikes as out of sync with legacy so supervisors can
+        # see which assets had a stale trip; clears when a later pass finds them
+        # clean.
+        if drifted_bike_ids:
+            bikes = (
+                await db.execute(select(Bike).where(Bike.id.in_(list(drifted_bike_ids))))
+            ).scalars().all()
+            for bike in bikes:
+                bike.sync_state = "OUT_OF_SYNC"
+                bike.sync_state_reason = "active rental closed in legacy"
+                bike.sync_state_at = now
         if closed:
             await db.commit()
         logger.info(
             f"🧮 Rental reconcile: legacy active {len(active_ids)}, "
-            f"local active {len(local_active)}, closed {closed}"
+            f"local active {len(local_active)}, closed {closed}, "
+            f"bikes flagged out-of-sync {len(drifted_bike_ids)}"
         )
         return {
             "legacy_active": len(active_ids),
             "local_active": len(local_active),
             "closed": closed,
+            "bikes_flagged": len(drifted_bike_ids),
         }
 
     @classmethod

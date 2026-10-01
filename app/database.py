@@ -96,6 +96,9 @@ def _apply_lightweight_migrations(conn):
         ],
         "bikes": [
             ("legacy_dock_status", "VARCHAR"),
+            ("sync_state", "VARCHAR"),
+            ("sync_state_reason", "VARCHAR"),
+            ("sync_state_at", "TIMESTAMP"),
         ],
         "station_ports": [
             ("vehicle_id", "INTEGER"),

@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     RENTAL_HISTORY_SYNC_ACTIVE_DAYS: int = 3
     RENTAL_HISTORY_SYNC_MAX_BIKES: int = 200
 
+    # Auto-reconcile active rentals when the mirror drifts from legacy by more than this.
+    RENTAL_RECONCILE_DRIFT_THRESHOLD: int = 25
+
     # Field-team Slack route posting (optional; copy-to-clipboard works without it)
     SLACK_BOT_TOKEN: Optional[str] = None
     SLACK_ROUTES_CHANNEL: Optional[str] = None

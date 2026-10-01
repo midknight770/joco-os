@@ -156,6 +156,13 @@ class Bike(Base):
     last_lng = Column(Float, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    # ============================================================
+    # 11. LEGACY SYNC STATE (local record disagrees with legacy)
+    # ============================================================
+    sync_state = Column(String(20), default="IN_SYNC")
+    sync_state_reason = Column(String(255), nullable=True)
+    sync_state_at = Column(DateTime, nullable=True)
+
     station = relationship("Station", back_populates="bikes")
 
 

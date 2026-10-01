@@ -75,7 +75,7 @@ export default function LiveRentalsDrawer({ isOpen, onClose, onSelectBike, onOpe
             <p style={{ fontSize: '11px', color: 'var(--jo-subtle)', margin: '4px 0 0 0' }}>
               {loading && !feed
                 ? 'loading…'
-                : `${items.length} active trip${items.length === 1 ? '' : 's'}${authoritative != null ? ` · legacy ${authoritative} · mirror ${mirror}` : ''}`}
+                : `${items.length} active trip${items.length === 1 ? '' : 's'}${authoritative != null ? ` · legacy ${authoritative} · mirror ${mirror}` : ''}${counts?.auto_reconciled ? ' · auto-reconciled' : ''}`}
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
