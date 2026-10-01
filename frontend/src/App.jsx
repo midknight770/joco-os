@@ -303,7 +303,7 @@ export default function App() {
       getJson(`${API_BASE}/fleet/flag-queue`).then((d) => {
         if (d) setFlagQueue(d);
       }),
-      getJson(`${API_BASE}/rentals/feed?limit=50${rentalStatusFilterRef.current && rentalStatusFilterRef.current !== "all" ? `&status=${rentalStatusFilterRef.current}` : ""}`).then((d) => {
+      getJson(`${API_BASE}/rentals/feed?limit=2000${rentalStatusFilterRef.current && rentalStatusFilterRef.current !== "all" ? `&status=${rentalStatusFilterRef.current}` : ""}`).then((d) => {
         if (d) setRentalsFeed(d);
       }),
       getJson(`${API_BASE}/users/count`).then((d) => {
@@ -349,7 +349,7 @@ export default function App() {
   useEffect(() => {
     rentalStatusFilterRef.current = rentalStatusFilter;
     const s = rentalStatusFilter && rentalStatusFilter !== "all" ? `&status=${rentalStatusFilter}` : "";
-    fetch(`${API_BASE}/rentals/feed?limit=50${s}`)
+    fetch(`${API_BASE}/rentals/feed?limit=2000${s}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d) setRentalsFeed(d); })
       .catch(() => {});
@@ -1801,7 +1801,7 @@ export default function App() {
                 <option value="CANCELLED">Cancelled</option>
               </select>
               <span style={{ fontSize: "11px", color: "#9b9587", marginLeft: "auto" }}>
-                latest {visibleRentalItems.length} rentals · live (SSE + 20s poll)
+                {visibleRentalItems.length.toLocaleString()} rentals · live (SSE + 20s poll)
               </span>
             </div>
 
