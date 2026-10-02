@@ -200,7 +200,7 @@ cmd_demo() {
     exit 1
   fi
   echo "JOCO OS running in DEMO mode on http://localhost:$PORT"
-  echo "  data: demo/joco_demo.db (anonymized, state-only, ~1.2k open rentals)"
+  echo "  data: demo/joco_demo.db (anonymized snapshot + synthetic recent history)"
   echo "  legacy sync: OFF — no credentials needed"
   echo "Stop with: ./joco.sh stop"
 }

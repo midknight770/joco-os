@@ -8,6 +8,7 @@
 
 Everything reads the mirror; legacy is never touched.
 """
+import json
 import logging
 import time
 from datetime import datetime, timedelta
@@ -296,8 +297,26 @@ async def economics(days: int = 30, db: AsyncSession = Depends(get_db)):
             for p in (resp.json().get("data") or []):
                 if p.get("name"):
                     catalog[p["name"]] = float(p.get("basePrice") or 0)
+            if catalog:
+                row = await db.get(SyncState, "pass_catalog_cache")
+                if not row:
+                    row = SyncState(key="pass_catalog_cache")
+                    db.add(row)
+                row.value = json.dumps(catalog)
+                await db.commit()
     except Exception as e:
         logger.warning(f"pass catalog fetch failed: {e}")
+
+    # Offline resilience (e.g. demo mode): fall back to the last known catalog.
+    if not catalog:
+        row = await db.get(SyncState, "pass_catalog_cache")
+        if row and row.value:
+            try:
+                cached = json.loads(row.value)
+                if isinstance(cached, dict):
+                    catalog = {k: float(v) for k, v in cached.items()}
+            except Exception:
+                catalog = {}
 
     purchase_rows = (await db.execute(
         select(Rental.purchase_id, Rental.pass_name, Rental.started_at, Rental.pass_total_paid)

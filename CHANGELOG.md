@@ -8,9 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Demo mode** — a small anonymized, state-only snapshot (`demo/joco_demo.db.gz`)
-  plus `./joco.sh demo`, so the full cockpit runs with no legacy credentials.
-  `scripts/export_demo.py` regenerates it; `scripts/seed_demo.py` extracts it.
+- **Demo mode** — an anonymized snapshot (`demo/joco_demo.db.gz`) with synthesized
+  recent history (completed rentals, fleet events, GPS tracks) plus
+  `./joco.sh demo`, so the full cockpit — economics, activity stream,
+  replay/trails — runs with **no legacy credentials**. `scripts/export_demo.py`
+  regenerates it; `scripts/seed_demo.py` extracts it.
+- **Offline catalog fallback** — Ops Intel economics caches the pass catalog and
+  falls back to it when legacy is unreachable (this is what lets demo mode price
+  subscriptions).
 - **Developer Options panel** — live, persisted controls for the background
   loops (cache-warmer interval + client-gating, sync cadence, event-stream page
   cap, pass-price refinement, retention, verbose logging) with an admin API
