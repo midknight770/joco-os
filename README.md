@@ -130,6 +130,30 @@ cd frontend && npm run lint && npm run build
 
 ---
 
+## Demo mode
+
+Prefer to look around without legacy credentials? A small, anonymized **state-only
+snapshot** ships in `demo/` — the live bikes, stations, ports, customers, open
+rentals, and derived insights, with **customer names and emails replaced by
+fakes**. No history churn (events, GPS tracks, closed rentals), so it is
+~3 MB gzipped.
+
+```bash
+./joco.sh demo      # seeds demo/joco_demo.db and starts the backend with sync OFF
+```
+
+That serves the full cockpit on `http://localhost:8000` with **no credentials and
+no network calls to legacy**.
+
+Regenerate the snapshot from a live mirror any time:
+
+```bash
+venv/bin/python scripts/export_demo.py            # -> demo/joco_demo.db.gz
+venv/bin/python scripts/seed_demo.py --force      # extract it standalone
+```
+
+---
+
 ## Configuration
 
 Secrets have **no in-code defaults** — they must be provided via `.env` or the
@@ -173,8 +197,9 @@ app/
     writeback_adapter.py  # DISABLED dead code (never use)
 frontend/                 # React + MapLibre cockpit
 docs/                     # API · codebase · operations (+ internal notes)
+demo/                     # anonymized, state-only demo snapshot (.db.gz)
 tests/                    # pytest unit + integration
-scripts/                  # operator tooling (CLI, diagnostics, verify, vacuum)
+scripts/                  # operator tooling (CLI, demo export/seed, verify, vacuum)
 AGENTS.md                 # agent rules (legacy read-only, etc.)
 ```
 

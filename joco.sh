@@ -13,6 +13,9 @@ WATCH_MARKER="$LOG_DIR/watchdog.run"
 BACKEND_SCREEN="joco"
 WATCH_SCREEN="joco-watch"
 
+EXTRA_ENV=""
+RELOAD_ARGS="--reload --reload-dir app"
+
 mkdir -p "$LOG_DIR" "$WEDGE_DIR"
 
 port_pids() {
@@ -31,7 +34,7 @@ start_backend() {
   mkdir -p "$LOG_DIR"
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] starting backend" >> "$WATCH_LOG"
   screen -dmS "$BACKEND_SCREEN" bash -c \
-    "cd '$ROOT' && exec '$UVICORN' app.main:app --host 0.0.0.0 --port $PORT --reload --reload-dir app >> '$UVICORN_LOG' 2>&1"
+    "cd '$ROOT' && $EXTRA_ENV exec '$UVICORN' app.main:app --host 0.0.0.0 --port $PORT $RELOAD_ARGS >> '$UVICORN_LOG' 2>&1"
 }
 
 start_watchdog() {
@@ -167,6 +170,41 @@ cmd_start() {
   echo "Stop with: ./joco.sh stop"
 }
 
+cmd_demo() {
+  local gz="$ROOT/demo/joco_demo.db.gz" db="$ROOT/demo/joco_demo.db"
+  if [ ! -f "$gz" ]; then
+    echo "Missing demo snapshot: $gz"
+    exit 1
+  fi
+  if [ ! -f "$db" ]; then
+    echo "Seeding demo database from $(basename "$gz")…"
+    gunzip -c "$gz" > "$db"
+  fi
+  if [ -n "$(port_pids)" ]; then
+    if is_healthy; then
+      echo "Backend already running — stop it first with ./joco.sh stop."
+      exit 1
+    fi
+    kill_holders
+    sleep 1
+  fi
+  stop_screens
+  pkill -f 'joco.sh _watch' 2>/dev/null || true
+  rm -f "$WATCH_PIDFILE"
+  EXTRA_ENV="DATABASE_URL='sqlite+aiosqlite:///./demo/joco_demo.db' LEGACY_SYNC_ENABLED=false"
+  RELOAD_ARGS=""
+  start_backend
+  sleep 3
+  if [ "$(port_pids | wc -l | tr -d ' ')" -eq 0 ]; then
+    echo "ERROR: demo backend did not bind port $PORT. Check $UVICORN_LOG"
+    exit 1
+  fi
+  echo "JOCO OS running in DEMO mode on http://localhost:$PORT"
+  echo "  data: demo/joco_demo.db (anonymized, state-only, ~1.2k open rentals)"
+  echo "  legacy sync: OFF — no credentials needed"
+  echo "Stop with: ./joco.sh stop"
+}
+
 cmd_stop() {
   rm -f "$WATCH_MARKER"
   stop_screens
@@ -264,13 +302,15 @@ cmd_logs() {
 
 case "${1:-}" in
   start) cmd_start ;;
+  demo) cmd_demo ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
   logs) cmd_logs "${2:-}" "${3:-}" ;;
   _watch) watch_loop ;;
   *)
-    echo "Usage: ./joco.sh {start|stop|status|logs} [options]"
+    echo "Usage: ./joco.sh {start|demo|stop|status|logs} [options]"
     echo "  start         — start backend + watchdog"
+    echo "  demo          — run against the bundled anonymized demo dataset (sync OFF)"
     echo "  stop          — stop backend + watchdog (frees port $PORT)"
     echo "  status        — show port, health, ready, screens + verdict"
     echo "  logs          — tail uvicorn + watchdog logs"
