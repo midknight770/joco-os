@@ -228,7 +228,7 @@ checklist and never include secrets or customer PII.
 ## Security
 
 Please report vulnerabilities privately — see **[SECURITY.md](SECURITY.md)**.
-Do not open a public issue for a security problem.
+Do not open a public issue for a security problem. Also keep in mind this is a personal research project that has been made with AI assisted and deterministically orchestrated coding using multiple different models that are hosted on providers (Fireworks AI and Sarvam AI).
 
 ## License
 
