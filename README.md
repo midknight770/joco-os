@@ -228,7 +228,7 @@ checklist and never include secrets or customer PII.
 ## Security
 
 Please report vulnerabilities privately — see **[SECURITY.md](SECURITY.md)**.
-Do not open a public issue for a security problem. Also keep in mind this is a personal research project that has been made with AI assisted and deterministically orchestrated coding using multiple different models that are hosted on providers (Fireworks AI and Sarvam AI).
+Do not open a public issue for a security problem. Also keep in mind this is a personal research project that has been made with AI assisted and deterministically orchestrated coding using multiple different models that are hosted on providers (Fireworks AI and Sarvam AI). The idea was to create a PWA that would help the company streamline its operations, without having to use 3-4 apps i.e the service app, the customer app and the main database. In a sense, I wanted to really make joco_os the best web app for my supervisors and operations managers.
 
 ## License
 
