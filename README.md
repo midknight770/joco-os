@@ -225,11 +225,14 @@ Contributions are welcome — see **[CONTRIBUTING.md](CONTRIBUTING.md)** and the
 **[Code of Conduct](CODE_OF_CONDUCT.md)**. Please follow the pull-request
 checklist and never include secrets or customer PII.
 
-## Security
 
-Please report vulnerabilities privately — see **[SECURITY.md](SECURITY.md)**.
-Do not open a public issue for a security problem. Also keep in mind this is a personal research project that has been made with AI assisted and deterministically orchestrated coding using multiple different models that are hosted on providers (Fireworks AI and Sarvam AI). The idea was to create a PWA that would help the company streamline its operations, without having to use 3-4 apps i.e the service app, the customer app and the main database. In a sense, I wanted to really make joco_os the best web app for my supervisors and operations managers.
+## Disclaimer & Research Notice
 
+This project is an independent research prototype developed using deterministic, multi-model AI orchestration (Fireworks AI and Sarvam AI) to explore unifying multi-app fleet operations into a single PWA. 
+
+- **Provided "AS-IS":** This software is provided for research and demonstration purposes only, without warranty of any kind, express or implied.
+- **Audit Responsibility:** Anyone forking, reviewing, or executing this code is solely responsible for auditing the implementation, network calls, and security posture prior to use.
+- **Vulnerability Reporting:** Responsible security disclosures are welcomed privately via [SECURITY.md](SECURITY.md).
 ## License
 
 Proprietary — © 2026 JOCO. All rights reserved. See **[LICENSE](LICENSE)**.
